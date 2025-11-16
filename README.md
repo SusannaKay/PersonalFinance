@@ -1,0 +1,112 @@
+# Personal Finance – Bank Cleaner
+
+Pipeline completa per normalizzare estratti conto multi-banca, ripulire i nomi dei merchant, proporre/assegnare una categoria di spesa, generare un report HTML e offrire un'API + dashboard React per esplorare i dati. Tutto gira in locale su SQLite e può sfruttare modelli LLM opzionali per aumentare la copertura.
+
+## Funzionalità principali
+- **Ingestion intelligente**: importa CSV/Excel/HTML, memorizza i mapping delle colonne e gestisce anche l'export PayPal (`src/ingestion.py`).
+- **Pulizia merchant**: rimuove prefissi, token casuali e caratteri rumorosi, calcola metriche di leggibilità e usa cache AI opzionale (`src/merchant_cleaner.py`, `src/ai_merchant_mapper.py`).
+- **Assegnazione categorie**: combina regole salvate su DB, storico transazioni, keyword matching e fallback AI (`src/category_assigner.py`, `src/ai_category_suggester.py`).
+- **Reporting**: esporta CSV normalizzati e un report HTML con breakdown per categoria e KPI di leggibilità (`src/report.py` + `output/`).
+- **API FastAPI**: endpoint per caricamento file, riepiloghi mensili, gestione tag, override categorie e download dei dati (`src/api.py`, `run_api.py`).
+- **Dashboard React/Vite**: UI single-page per monitorare budget, categorie, trend e transazioni (`frontend/`).
+
+## Architettura in breve
+1. **CLI / API** caricano uno o più file dalla cartella `data/` (o upload via HTTP).
+2. Il modulo di ingestion normalizza lo schema logico e salva gli output in `output/`.
+3. Merchant cleaner + category assigner arricchiscono il DataFrame.
+4. I dati persistono in SQLite (`bank_cleaner.db`) insieme a tag e override.
+5. L'API espone riepiloghi; il frontend legge l'API locale.
+
+## Prerequisiti
+- Python 3.11+
+- Node.js 20+ + npm (per il frontend)
+- [uvicorn](https://www.uvicorn.org/) installato tramite `requirements.txt`
+- Facoltativo: chiave OpenAI compatibile per i suggerimenti AI
+
+## Setup backend
+```bash
+python -m venv .venv
+source .venv/bin/activate   # su Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Esempi di directory locali (non versionate):
+- `data/` → CSV/XLS originali
+- `output/` → CSV puliti + `report.html`
+- `bank_cleaner.db` → database SQLite
+- `config/mappings.json` → mapping colonne per banca
+- `config/merchant_ai_mappings.json` → cache per suggerimenti AI
+
+## Variabili d'ambiente utili
+| Nome | Descrizione |
+| --- | --- |
+| `BANK_CLEANER_AI_ENABLED` | `"1"/"true"` per abilitare i suggerimenti AI sui merchant |
+| `BANK_CLEANER_AI_KEY` / `OPENAI_API_KEY` | API key per il modello usato in `ai_merchant_mapper` |
+| `BANK_CLEANER_AI_MODEL` | Modello chat completions per la pulizia merchant (default `gpt-4o-mini`) |
+| `BANK_CLEANER_AI_ENDPOINT` | Endpoint compatibile OpenAI |
+| `OPENAI_CATEGORY_MODEL` | Modello per la classificazione categorie |
+
+Le variabili possono essere definite in `.env` (già ignorato da git).
+
+## Utilizzo CLI
+```bash
+# Attiva la virtualenv e poi:
+python -m src.main data/estratto1.csv data/estratto2.xlsx
+```
+Output prodotti:
+- `output/output_merged_raw.csv` → dati normalizzati
+- `output/merged_clean.csv` → dati puliti + categorie
+- `output/report.html` → dashboard HTML pronta per la condivisione
+- DB aggiornato con le nuove transazioni + log AI
+
+## API FastAPI
+### Avvio
+```bash
+source .venv/bin/activate
+python run_api.py      # esegue uvicorn su http://localhost:8000 con reload
+```
+
+### Rotte principali
+- `POST /clean` → upload multiplo di file, restituisce KPI, CSV/report e sincronizza il DB.
+- `GET /summary/monthly` → riepilogo mese con entrate/uscite, top merchant e breakdown per categoria/tag.
+- `GET /summary/monthly/category-merchants` → merchant principali per categoria filtrata.
+- `GET /categories` / `GET /tags` → meta-dati per la UI.
+- `POST /transactions/{id}/tags`, `DELETE /transactions/{id}/tags` → gestione tag.
+- `POST /merchants/reassign` → override di categoria persistente.
+- `DELETE /transactions/{id}` → elimina una transazione (soft-delete nel DB).
+
+Consulta `src/api.py` per l'elenco completo e i modelli Pydantic.
+
+## Frontend React (dashboard)
+```bash
+cd frontend
+npm install
+npm run dev     # http://localhost:5173
+```
+Per collegarsi all'API locale lasciare `API_BASE_URL = http://localhost:8000` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
+
+## Workflow suggerito
+1. Copia gli estratti conto CSV/XLS in `data/`.
+2. Lancia il CLI per una pulizia veloce oppure carica i file dalla dashboard (tab Transactions → Upload).
+3. Verifica `output/report.html` e controlla il tasso di leggibilità (goal ≥ 90%).
+4. Usa la dashboard/API per correggere categorie, aggiungere tag e consultare budget/storico.
+5. Ripeti: nuovi caricamenti aggiornano automaticamente DB e grafici.
+
+## Test e qualità
+- `tests/test_readability_threshold.py` → script manuale che assicura ≥ 90% di merchant leggibili basandosi sui CSV in `data/`. Esegui con `python tests/test_readability_threshold.py`.
+- Ulteriori check consigliati: `pytest`, linters (`flake8`, `ruff`) e `npm run lint` sul frontend (setup custom a discrezione).
+
+## Struttura cartelle (principali)
+```
+├── src/                    # Moduli core Python (ingestion, AI helper, API, report)
+├── frontend/               # Dashboard React + Vite
+├── config/                 # Mapping colonne + cache AI
+├── data/                   # File d’ingresso (non versionati)
+├── output/                 # Artefatti generati (non versionati)
+├── tests/                  # Script manuali/di supporto
+├── bank_cleaner.db         # SQLite
+└── run_api.py              # Entrypoint FastAPI
+```
+
+## Note su dati sensibili
+Questa repo è pensata per dati personali: tieni `data/`, `output/`, `.env` e `bank_cleaner.db` fuori da git (già gestito in `.gitignore`). Prima di pubblicare screenshot o CSV puliti, maschera importi e merchant sensibili.

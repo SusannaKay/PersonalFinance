@@ -1,0 +1,64 @@
+# macOS metadata
+.DS_Store
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python packaging / build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Test / coverage outputs
+.coverage
+.coverage.*
+.pytest_cache/
+.mypy_cache/
+.nox/
+.tox/
+htmlcov/
+.cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment / secret files
+.env
+.env.*
+*.env
+!.env.example
+
+# Logs and temp files
+*.log
+logs/
+tmp/
+
+# Application data generated at runtime
+data/
+output/
+bank_cleaner.db
+*.db
+
+# Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Node / npm logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDE / editor files
+.idea/
+.vscode/
+*.swp
+*.swo

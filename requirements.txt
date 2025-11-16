@@ -1,0 +1,8 @@
+pandas
+jinja2
+python-dateutil
+python-dotenv
+fastapi
+uvicorn[standard]
+python-multipart
+openpyxl
