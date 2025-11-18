@@ -27,6 +27,8 @@ DATE_CANDIDATES: List[str] = [
     "bookingdate",
     "book date",
     "data",
+    "data di inizio",
+    "data di completamento",
     "transactiondate",
     "transaction date",
     "valuta",
@@ -35,6 +37,7 @@ DATE_CANDIDATES: List[str] = [
 
 DESCRIPTION_CANDIDATES: List[str] = [
     "description",
+    "descrizione",
     "details",
     "desc",
     "merchant",
@@ -61,6 +64,7 @@ CURRENCY_CANDIDATES: List[str] = [
     "ccy",
     "moneda",
     "divisa",
+    "valuta",
 ]
 
 ACCOUNT_CANDIDATES: List[str] = [

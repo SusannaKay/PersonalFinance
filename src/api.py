@@ -5,14 +5,16 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from datetime import date, datetime
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from analytics import compute_behavior_features
 from db import (
     CATEGORIES,
     add_tag_to_transaction,
@@ -24,6 +26,7 @@ from db import (
     set_merchant_category_override,
 )
 
+from .ai_behavior_insights import generate_behavior_insights
 from .category_assigner import assign_category_smart
 from .ingestion import load_and_normalize
 from .merchant_cleaner import clean_merchant, is_readable
@@ -43,6 +46,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+OUTPUT_DIR = Path("output")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR)), name="output")
+
+
+@app.get("/health")
+def health_check() -> dict[str, str]:
+    """Simple endpoint for uptime monitoring."""
+    return {"status": "ok"}
 
 
 class CategoryBreakdown(BaseModel):
@@ -66,8 +78,8 @@ class CleanResponse(BaseModel):
     readable_ratio: float
     category_summary: List[CategoryBreakdown]
     sample: List[CleanedRowSample]
-    report_url: str
-    csv_url: str
+    report_url: Optional[str] = None
+    csv_url: Optional[str] = None
     inserted: Optional[int] = None
     skipped: Optional[int] = None
 
@@ -81,6 +93,13 @@ class MonthlyCategorySummary(BaseModel):
 class TagSummary(BaseModel):
     tag: str
     amount_sum: float
+
+
+class BehaviorInsights(BaseModel):
+    year: int
+    month: int
+    features: Dict[str, Any]
+    insights: Dict[str, Any]
 
 
 class TagInfo(BaseModel):
@@ -366,6 +385,46 @@ def get_monthly_summary(year: int, month: int) -> MonthlySummary:
     )
 
 
+@app.get("/behavior/monthly")
+def get_monthly_behavior(year: int, month: int) -> dict[str, Any]:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        return compute_behavior_features(conn, year, month)
+    finally:
+        conn.close()
+
+
+@app.get("/behavior/monthly/insights", response_model=BehaviorInsights)
+def get_monthly_behavior_insights(year: int, month: int) -> BehaviorInsights:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        features = compute_behavior_features(conn, year, month)
+    finally:
+        conn.close()
+
+    insights = generate_behavior_insights(features)
+    return BehaviorInsights(
+        year=year,
+        month=month,
+        features=features,
+        insights=insights,
+    )
+
+
 @app.get("/categories", response_model=List[CategoryInfo])
 def list_categories() -> List[CategoryInfo]:
     return [
@@ -560,10 +619,12 @@ async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse
     csv_paths: List[str] = []
     try:
         for upload in files:
-            destination = temp_dir / upload.filename
+            filename = upload.filename or f"upload_{len(csv_paths) + 1}.csv"
+            destination = temp_dir / filename
             with destination.open("wb") as fh:
                 while chunk := await upload.read(8192):
                     fh.write(chunk)
+            await upload.close()
             csv_paths.append(str(destination))
 
         df = load_and_normalize(csv_paths)
@@ -643,18 +704,26 @@ async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse
                     )
                 )
 
-        output_dir = Path("output")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        merged_csv_path = output_dir / "merged_clean.csv"
-        df.drop(columns=["amount_numeric"], errors="ignore").to_csv(merged_csv_path, index=False)
-        report_path = output_dir / "report.html"
-        generate_report(df.drop(columns=["amount_numeric"], errors="ignore"), str(report_path))
+        output_df = df.drop(columns=["amount_numeric"], errors="ignore")
+        csv_url: Optional[str] = None
+        report_url: Optional[str] = None
+        try:
+            merged_csv_path = OUTPUT_DIR / "merged_clean.csv"
+            output_df.to_csv(merged_csv_path, index=False)
+            csv_url = f"/output/{merged_csv_path.name}"
+        except Exception as exc:
+            print(f"Warning: CSV export failed: {exc}")
+
+        try:
+            report_path = OUTPUT_DIR / "report.html"
+            generate_report(output_df, str(report_path))
+            report_url = f"/output/{report_path.name}"
+        except Exception as exc:
+            print(f"Warning: Report generation failed: {exc}")
 
         inserted = skipped = 0
         try:
-            inserted, skipped = save_transactions_from_df(
-                df.drop(columns=["amount_numeric"], errors="ignore")
-            )
+            inserted, skipped = save_transactions_from_df(output_df)
         except Exception as exc:
             # Log to console, but don't block the API response
             print(f"Warning: DB persistence failed: {exc}")
@@ -665,8 +734,8 @@ async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse
             readable_ratio=readable_ratio,
             category_summary=category_summary,
             sample=sample,
-            report_url="/output/report.html",
-            csv_url="/output/merged_clean.csv",
+            report_url=report_url,
+            csv_url=csv_url,
             inserted=inserted,
             skipped=skipped,
         )

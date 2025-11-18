@@ -10,12 +10,17 @@ import argparse
 import sys
 from pathlib import Path
 
+PACKAGE_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_ROOT.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from db import CATEGORIES, get_connection, init_db, save_transactions_from_df
-from .ai_merchant_mapper import log_ai_stats
-from .category_assigner import assign_category_smart
-from .ingestion import load_and_normalize
-from .merchant_cleaner import clean_merchant, is_readable
-from .report import generate_report
+from src.ai_merchant_mapper import log_ai_stats
+from src.category_assigner import assign_category_smart
+from src.ingestion import load_and_normalize
+from src.merchant_cleaner import clean_merchant, is_readable
+from src.report import generate_report
 
 
 def parse_args() -> argparse.Namespace:

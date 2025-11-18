@@ -169,7 +169,7 @@ def _normalize_date(value: object) -> str:
     text = str(value).strip()
     if not text:
         raise ValueError("date is empty")
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:

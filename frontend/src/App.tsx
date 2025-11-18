@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import BehaviorInsightsPanel from "./components/BehaviorInsightsPanel";
 
 type CategorySummary = {
   category: string;
@@ -8,12 +9,12 @@ type CategorySummary = {
 };
 
 type CleanedRowSample = {
-  date?: string | null;
-  merchant_raw?: string | null;
-  merchant_clean?: string | null;
-  amount?: number | string | null;
-  category?: string | null;
-  source_file?: string | null;
+  date: string | null;
+  merchant_raw: string | null;
+  merchant_clean: string | null;
+  amount: number | null;
+  category: string | null;
+  source_file: string | null;
 };
 
 type CleanResponse = {
@@ -69,6 +70,18 @@ type CategoryTransaction = {
   tags?: string[];
 };
 
+type CategoryMerchantsResponse = {
+  category_id: string;
+  category_label: string;
+  merchants: CategoryMerchant[];
+};
+
+type CategoryTransactionsResponse = {
+  category_id: string;
+  category_label: string;
+  transactions: CategoryTransaction[];
+};
+
 type MonthlySummary = {
   year: number;
   month: number;
@@ -93,6 +106,13 @@ type BudgetRow = {
 const API_BASE_URL = "http://localhost:8000";
 const CLEAN_API_URL = `${API_BASE_URL}/clean`;
 
+const resolveApiAssetUrl = (path: string) => {
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    return path;
+  }
+  return `${API_BASE_URL}${path}`;
+};
+
 const NAV_ITEMS = [
   "Dashboard",
   "Trends",
@@ -100,6 +120,7 @@ const NAV_ITEMS = [
   "Budget",
   "Actuals",
   "Transactions",
+  "Insight",
   "Settings",
 ];
 
@@ -110,6 +131,7 @@ const SECTION_ANCHORS: Record<string, string> = {
   Budget: "section-budget",
   Actuals: "section-actuals",
   Transactions: "section-transactions",
+  Insight: "section-behavior-insights",
   Settings: "section-settings",
 };
 
@@ -270,7 +292,9 @@ const App: React.FC = () => {
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) {
+      setError(null);
       setFiles(Array.from(event.target.files));
+      event.target.value = "";
     }
   };
 
@@ -304,6 +328,11 @@ const App: React.FC = () => {
 
       const json: CleanResponse = await response.json();
       setData(json);
+      try {
+        await refreshSummaryData();
+      } catch (summaryErr) {
+        setSummaryError((summaryErr as Error).message);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -372,7 +401,7 @@ const App: React.FC = () => {
           payload.detail || "Impossibile caricare i merchant della categoria"
         );
       }
-      return (await response.json()) as { merchants: CategoryMerchant[] };
+      return (await response.json()) as CategoryMerchantsResponse;
     },
     [summaryMonth, summaryYear]
   );
@@ -388,7 +417,7 @@ const App: React.FC = () => {
           payload.detail || "Impossibile caricare le transazioni della categoria"
         );
       }
-      return (await response.json()) as { transactions: CategoryTransaction[] };
+      return (await response.json()) as CategoryTransactionsResponse;
     },
     [summaryMonth, summaryYear]
   );
@@ -452,7 +481,7 @@ const App: React.FC = () => {
     setReassignError(null);
     setReassigningMerchant(merchant);
     try {
-      const response = await fetch(`${API_BASE_URL}/merchant/reassign`, {
+      const response = await fetch(`${API_BASE_URL}/merchants/reassign`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -579,8 +608,8 @@ const App: React.FC = () => {
           const payload = await response.json().catch(() => ({ detail: "Errore" }));
           throw new Error(payload.detail || "Impossibile caricare le categorie");
         }
-        const payload = (await response.json()) as { categories: CategoryInfo[] };
-        setCategories(payload.categories);
+        const payload = (await response.json()) as CategoryInfo[];
+        setCategories(payload);
       } catch (err) {
         setCategoryListError((err as Error).message);
       }
@@ -621,10 +650,38 @@ const App: React.FC = () => {
 
   const totalIncome = summaryData?.total_income ?? 0;
   const totalExpenses = Math.abs(summaryData?.total_expenses ?? 0);
-  const totalSavings = Math.max(summaryData?.net ?? 0, 0);
+  const netResult = summaryData?.net ?? 0;
+  const totalSavings = Math.max(netResult, 0);
 
   const totalIncomeBudget = incomeBudgetRows.reduce((sum, row) => sum + row.budget, 0);
   const totalExpenseBudget = expenseBudgetRows.reduce((sum, row) => sum + row.budget, 0);
+
+  const summaryStats = summaryData
+    ? [
+        {
+          label: "Entrate totali",
+          value: formatCurrency(totalIncome),
+          helper: totalIncomeBudget ? `Budget ${formatCurrency(totalIncomeBudget)}` : undefined,
+        },
+        {
+          label: "Spese totali",
+          value: formatCurrency(totalExpenses),
+          helper: totalExpenseBudget ? `Budget ${formatCurrency(totalExpenseBudget)}` : undefined,
+        },
+        {
+          label: "Netto",
+          value: formatCurrency(netResult),
+          helper: netResult >= 0 ? "Surplus" : "Deficit",
+        },
+      ]
+    : [];
+
+  const topMerchants = summaryData?.top_merchants ?? [];
+  const categoryBreakdownRows = summaryData?.by_category ?? [];
+  const categoryVolume = useMemo(
+    () => categoryBreakdownRows.reduce((sum, row) => sum + Math.abs(row.amount_sum), 0),
+    [categoryBreakdownRows]
+  );
 
   const savingsBreakdown = useMemo(() => {
     const base = totalSavings || 0;
@@ -863,10 +920,103 @@ const App: React.FC = () => {
               </select>
             </label>
             <button type="button" onClick={handleSummaryLoad} disabled={summaryLoading}>
-              {summaryLoading ? "Caricamento..." : "Aggiorna"}
+              {summaryLoading ? "Caricamento..." : "Carica riepilogo"}
             </button>
             {summaryError && <span className="form-error">{summaryError}</span>}
           </form>
+        </section>
+
+        <section className="card summary-panel" id="section-summary">
+          <header>
+            <div>
+              <p className="section-label">Monthly summary</p>
+              <h2>Riepilogo {monthName}</h2>
+            </div>
+            <span className="summary-period">
+              {monthName} {summaryYear}
+            </span>
+          </header>
+          {summaryData ? (
+            <>
+              <div className="summary-stats">
+                {summaryStats.map((stat) => (
+                  <div key={stat.label} className="summary-stat">
+                    <p className="summary-stat-label">{stat.label}</p>
+                    <p className="summary-stat-value">{stat.value}</p>
+                    {stat.helper && <small>{stat.helper}</small>}
+                  </div>
+                ))}
+              </div>
+              <div className="summary-tables">
+                <div className="summary-table">
+                  <div className="summary-table-header">
+                    <h4>Category breakdown</h4>
+                    <small>{categoryBreakdownRows.length} categorie</small>
+                  </div>
+                  {categoryBreakdownRows.length ? (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Categoria</th>
+                          <th>Tipo</th>
+                          <th>Totale</th>
+                          <th>Quota</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {categoryBreakdownRows.map((row) => {
+                          const share = categoryVolume > 0 ? Math.abs(row.amount_sum) / categoryVolume : 0;
+                          const isIncome = row.amount_sum >= 0;
+                          return (
+                            <tr key={row.category_id}>
+                              <td>{row.label}</td>
+                              <td>
+                                <span className={`summary-type ${isIncome ? "income" : "expense"}`}>
+                                  {isIncome ? "Entrate" : "Spese"}
+                                </span>
+                              </td>
+                              <td>{formatCurrency(Math.abs(row.amount_sum))}</td>
+                              <td>{formatPercentage(share)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <p className="summary-empty">Nessuna categoria per il mese selezionato.</p>
+                  )}
+                </div>
+                {topMerchants.length > 0 && (
+                  <div className="summary-table">
+                    <div className="summary-table-header">
+                      <h4>Top merchants</h4>
+                      <small>{topMerchants.length} merchant</small>
+                    </div>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Merchant</th>
+                          <th>Totale</th>
+                          <th>Transazioni</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {topMerchants.map((merchant, index) => (
+                          <tr key={merchant.merchant_clean || `merchant-${index}`}>
+                            <td>{merchant.merchant_clean || "—"}</td>
+                            <td>{formatCurrency(Math.abs(merchant.total_spent))}</td>
+                            <td>{merchant.transactions_count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="summary-empty">Carica un riepilogo per mostrare le metriche mensili.</p>
+          )}
         </section>
 
         <section className="kpi-grid">
@@ -1039,6 +1189,10 @@ const App: React.FC = () => {
               <p className="highlight-value">{item.value}</p>
             </article>
           ))}
+        </section>
+
+        <section id="section-behavior-insights">
+          <BehaviorInsightsPanel apiBaseUrl={API_BASE_URL} />
         </section>
 
         <section className="card tag-insights" id="section-tags">
@@ -1241,10 +1395,15 @@ const App: React.FC = () => {
             <button type="submit" disabled={loading}>
               {loading ? "Elaborazione..." : "Pulisci estratti"}
             </button>
+            {error && <p className="form-error">{error}</p>}
+            {!error && data && !loading && (
+              <p className="form-success">
+                Pulizia completata: {data.total_transactions} transazioni elaborate (
+                {formatPercentage(data.readable_ratio)} leggibili).
+              </p>
+            )}
           </form>
         </section>
-
-        {error && <div className="error">{error}</div>}
 
         <section id="section-transactions" className="card drilldown-card" ref={detailRef}>
           <header>
@@ -1454,7 +1613,7 @@ const App: React.FC = () => {
                   {data.report_url && (
                     <a
                       className="link-button"
-                      href={`http://localhost:8000${data.report_url}`}
+                      href={resolveApiAssetUrl(data.report_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -1464,7 +1623,7 @@ const App: React.FC = () => {
                   {data.csv_url && (
                     <a
                       className="link-button"
-                      href={`http://localhost:8000${data.csv_url}`}
+                      href={resolveApiAssetUrl(data.csv_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
