@@ -219,22 +219,3 @@ def readability_score(value: str) -> float:
     score = max(0.0, min(100.0, score))
     return score
 
-
-def debug_top_merchants(df: pd.DataFrame, n: int = 30) -> None:
-    """Print the most frequent merchant_raw values and readability info."""
-
-    if df.empty or "merchant_raw" not in df.columns:
-        print("No merchant data available for debugging.")
-        return
-
-    sample = df.groupby("merchant_raw").size().sort_values(ascending=False).head(n)
-    print("\nTop merchant occurrences (raw -> clean -> readable):")
-    print("Count | Merchant Raw -> Merchant Clean | Readable")
-    for merchant_raw, count in sample.items():
-        mask = df["merchant_raw"] == merchant_raw
-        merchant_clean_value = df.loc[mask, "merchant_clean"].mode(dropna=False)
-        merchant_clean_str = merchant_clean_value.iloc[0] if not merchant_clean_value.empty else ""
-        readable_flag = is_readable(merchant_clean_str)
-        print(
-            f"{count:<5} | {merchant_raw} -> {merchant_clean_str} | {'Yes' if readable_flag else 'No'}"
-        )

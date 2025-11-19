@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 ESSENTIALS_CATEGORIES = {
     "housing",
@@ -27,7 +27,9 @@ def _month_range(year: int, month: int) -> Tuple[date, date]:
     return start, end
 
 
-def _prev_month(year: int, month: int) -> Tuple[int, int]:
+def previous_month(year: int, month: int) -> Tuple[int, int]:
+    """Return the previous (year, month) pair."""
+
     if month == 1:
         return year - 1, 12
     return year, month - 1
@@ -141,7 +143,7 @@ def compute_behavior_features(conn, year: int, month: int) -> Dict[str, Any]:
     total_days = (to_date - from_date).days
     zero_spend_days = max(total_days - days_with_any_spend, 0)
 
-    prev_year, prev_month = _prev_month(year, month)
+    prev_year, prev_month = previous_month(year, month)
     prev_from, prev_to = _month_range(prev_year, prev_month)
     prev_from_key = prev_from.isoformat()
     prev_to_key = prev_to.isoformat()
@@ -189,4 +191,83 @@ def compute_behavior_features(conn, year: int, month: int) -> Dict[str, Any]:
         "weekday_spent": float(weekday_spent),
         "previous_month_total_expenses": previous_month_total_expenses,
         "previous_month_discretionary_spent": previous_month_discretionary_spent,
+    }
+
+
+def compute_behavior_trend(
+    conn,
+    year: int,
+    month: int,
+    window_months: int = 3,
+) -> Dict[str, Any]:
+    """Compute rolling averages and deltas for a 3-month behavioral window."""
+
+    if window_months <= 0:
+        raise ValueError("window_months must be >= 1")
+
+    months_window: List[Tuple[int, int]] = []
+    cursor_year, cursor_month = year, month
+    for _ in range(window_months):
+        months_window.append((cursor_year, cursor_month))
+        cursor_year, cursor_month = previous_month(cursor_year, cursor_month)
+    months_window.reverse()
+
+    months: List[Dict[str, Any]] = []
+    for window_year, window_month in months_window:
+        features = compute_behavior_features(conn, window_year, window_month)
+        months.append(
+            {
+                "year": window_year,
+                "month": window_month,
+                "features": features,
+            }
+        )
+
+    def _avg(values: List[float]) -> float:
+        return float(sum(values) / len(values)) if values else 0.0
+
+    total_expenses_values = [float(m["features"].get("total_expenses", 0.0)) for m in months]
+    discretionary_values = [
+        float(m["features"].get("buckets", {}).get("discretionary_spent", 0.0))
+        for m in months
+    ]
+    essentials_values = [
+        float(m["features"].get("buckets", {}).get("essentials_spent", 0.0))
+        for m in months
+    ]
+    growth_values = [
+        float(m["features"].get("buckets", {}).get("growth_spent", 0.0))
+        for m in months
+    ]
+
+    avg_total_expenses = _avg(total_expenses_values)
+    avg_discretionary_spent = _avg(discretionary_values)
+    avg_essentials_spent = _avg(essentials_values)
+    avg_growth_spent = _avg(growth_values)
+
+    current_features = months[-1]["features"] if months else {}
+    current_total_expenses = float(current_features.get("total_expenses", 0.0))
+    current_discretionary = float(
+        current_features.get("buckets", {}).get("discretionary_spent", 0.0)
+    )
+    current_essentials = float(
+        current_features.get("buckets", {}).get("essentials_spent", 0.0)
+    )
+    current_growth = float(current_features.get("buckets", {}).get("growth_spent", 0.0))
+
+    return {
+        "window_months": window_months,
+        "months": months,
+        "aggregates": {
+            "avg_total_expenses": avg_total_expenses,
+            "avg_discretionary_spent": avg_discretionary_spent,
+            "avg_essentials_spent": avg_essentials_spent,
+            "avg_growth_spent": avg_growth_spent,
+            "delta_current_vs_avg": {
+                "total_expenses": current_total_expenses - avg_total_expenses,
+                "discretionary_spent": current_discretionary - avg_discretionary_spent,
+                "essentials_spent": current_essentials - avg_essentials_spent,
+                "growth_spent": current_growth - avg_growth_spent,
+            },
+        },
     }

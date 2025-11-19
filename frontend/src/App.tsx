@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import BehaviorInsightsPanel from "./components/BehaviorInsightsPanel";
+import InsightDashboard from "./components/InsightDashboard";
+import { fetchTagSuggestions } from "./api";
+import type { TagSuggestion } from "./api";
+import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
 
 type CategorySummary = {
   category: string;
@@ -121,6 +125,7 @@ const NAV_ITEMS = [
   "Actuals",
   "Transactions",
   "Insight",
+  "Insight Dashboard",
   "Settings",
 ];
 
@@ -132,6 +137,7 @@ const SECTION_ANCHORS: Record<string, string> = {
   Actuals: "section-actuals",
   Transactions: "section-transactions",
   Insight: "section-behavior-insights",
+  "Insight Dashboard": "section-insight-dashboard",
   Settings: "section-settings",
 };
 
@@ -170,29 +176,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const BASE_NET_WORTH = 240_000;
 
-const monthOptions = [
-  "Gennaio",
-  "Febbraio",
-  "Marzo",
-  "Aprile",
-  "Maggio",
-  "Giugno",
-  "Luglio",
-  "Agosto",
-  "Settembre",
-  "Ottobre",
-  "Novembre",
-  "Dicembre",
-];
-
-const formatPercentage = (value: number) => `${(value * 100).toFixed(1)}%`;
-
-const formatCurrency = (value: number) =>
-  value.toLocaleString("it-IT", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  });
+const monthOptions = MONTH_LABELS;
 
 const InfoIcon: React.FC<{ label: string }> = ({ label }) => {
   const [open, setOpen] = useState(false);
@@ -274,6 +258,9 @@ const App: React.FC = () => {
   const [tagDrafts, setTagDrafts] = useState<Record<number, string>>({});
   const [tagMutations, setTagMutations] = useState<Record<number, boolean>>({});
   const [tagActionError, setTagActionError] = useState<string | null>(null);
+  const [tagSuggestionsByTx, setTagSuggestionsByTx] = useState<Record<number, TagSuggestion>>({});
+  const [tagSuggestionLoading, setTagSuggestionLoading] = useState<Record<number, boolean>>({});
+  const [tagSuggestionErrors, setTagSuggestionErrors] = useState<Record<number, string | null>>({});
   const detailRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToSection = (navItem: string) => {
@@ -460,9 +447,12 @@ const App: React.FC = () => {
     (category: MonthlyCategorySummary) => {
       setSelectedCategory(category);
       setShowMerchantRaw(false);
-       setTagActionError(null);
-       setTagDrafts({});
-       setTagMutations({});
+      setTagActionError(null);
+      setTagDrafts({});
+      setTagMutations({});
+      setTagSuggestionsByTx({});
+      setTagSuggestionErrors({});
+      setTagSuggestionLoading({});
       void loadCategoryMerchants(category.category_id);
       void loadCategoryTransactions(category.category_id);
     },
@@ -540,10 +530,10 @@ const App: React.FC = () => {
     transactionId: number,
     action: "add" | "remove",
     value: string
-  ) => {
-    if (!selectedCategory) return;
+  ): Promise<boolean> => {
+    if (!selectedCategory) return false;
     const trimmed = value.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
 
     setTagActionError(null);
     setTagMutations((prev) => ({ ...prev, [transactionId]: true }));
@@ -579,8 +569,10 @@ const App: React.FC = () => {
         refreshSummaryData(),
         loadTagDirectory(),
       ]);
+      return true;
     } catch (err) {
       setTagActionError((err as Error).message);
+      return false;
     } finally {
       setTagMutations((prev) => ({ ...prev, [transactionId]: false }));
     }
@@ -593,6 +585,46 @@ const App: React.FC = () => {
 
   const handleRemoveTag = (transactionId: number, tag: string) => {
     void mutateTagForTransaction(transactionId, "remove", tag);
+  };
+
+  const handleFetchTagSuggestions = async (transactionId: number) => {
+    setTagSuggestionErrors((prev) => ({ ...prev, [transactionId]: null }));
+    setTagSuggestionLoading((prev) => ({ ...prev, [transactionId]: true }));
+    try {
+      const suggestion = await fetchTagSuggestions(API_BASE_URL, transactionId);
+      setTagSuggestionsByTx((prev) => ({ ...prev, [transactionId]: suggestion }));
+    } catch (err) {
+      setTagSuggestionErrors((prev) => ({
+        ...prev,
+        [transactionId]: (err as Error).message || "Impossibile suggerire i tag",
+      }));
+    } finally {
+      setTagSuggestionLoading((prev) => ({ ...prev, [transactionId]: false }));
+    }
+  };
+
+  const handleApplySuggestedTag = async (transactionId: number, tag: string) => {
+    if (tagMutations[transactionId]) return;
+    const trimmed = tag.trim();
+    if (!trimmed) return;
+    const targetTx = categoryTransactions.find((tx) => tx.id === transactionId);
+    if (!targetTx) return;
+    const existingTags = [...(targetTx.tags ?? [])];
+    if (existingTags.includes(trimmed)) return;
+
+    setCategoryTransactions((prev) =>
+      prev.map((tx) =>
+        tx.id === transactionId ? { ...tx, tags: [...existingTags, trimmed] } : tx
+      )
+    );
+    const success = await mutateTagForTransaction(transactionId, "add", trimmed);
+    if (!success) {
+      setCategoryTransactions((prev) =>
+        prev.map((tx) =>
+          tx.id === transactionId ? { ...tx, tags: existingTags } : tx
+        )
+      );
+    }
   };
 
   useEffect(() => {
@@ -1195,6 +1227,10 @@ const App: React.FC = () => {
           <BehaviorInsightsPanel apiBaseUrl={API_BASE_URL} />
         </section>
 
+        <section id="section-insight-dashboard">
+          <InsightDashboard apiBaseUrl={API_BASE_URL} />
+        </section>
+
         <section className="card tag-insights" id="section-tags">
           <header>
             <div>
@@ -1311,59 +1347,105 @@ const App: React.FC = () => {
               <p>Caricamento transazioni...</p>
             ) : categoryTransactions.length ? (
               <ul className="transaction-feed">
-                {categoryTransactions.slice(0, 6).map((tx) => (
-                  <li key={tx.id}>
-                    <div className="transaction-head">
-                      <div>
-                        <p className="merchant-name">{tx.merchant_clean}</p>
-                        {showMerchantRaw && <small>{tx.merchant_raw}</small>}
-                        <small>{tx.date}</small>
+                {categoryTransactions.slice(0, 6).map((tx) => {
+                  const txTags = tx.tags ?? [];
+                  const suggestion = tagSuggestionsByTx[tx.id];
+                  const suggestionError = tagSuggestionErrors[tx.id];
+                  const suggestionLoading = tagSuggestionLoading[tx.id];
+                  return (
+                    <li key={tx.id}>
+                      <div className="transaction-head">
+                        <div>
+                          <p className="merchant-name">{tx.merchant_clean}</p>
+                          {showMerchantRaw && <small>{tx.merchant_raw}</small>}
+                          <small>{tx.date}</small>
+                        </div>
+                        <div className="transaction-amount">
+                          <span>{formatCurrency(tx.amount)}</span>
+                          <button type="button" onClick={() => handleDeleteTransaction(tx.id)}>
+                            {deletingTransactionId === tx.id ? "..." : "Elimina"}
+                          </button>
+                        </div>
                       </div>
-                      <div className="transaction-amount">
-                        <span>{formatCurrency(tx.amount)}</span>
-                        <button type="button" onClick={() => handleDeleteTransaction(tx.id)}>
-                          {deletingTransactionId === tx.id ? "..." : "Elimina"}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="tag-row">
-                      <div className="tag-chips">
-                        {(tx.tags ?? []).length ? (
-                          (tx.tags ?? []).map((tag) => (
-                            <button
-                              type="button"
-                              className="tag-chip"
-                              key={`${tx.id}-${tag}`}
-                              onClick={() => handleRemoveTag(tx.id, tag)}
-                            >
-                              {tag} ×
-                            </button>
-                          ))
-                        ) : (
-                          <span className="no-tags">Nessun tag</span>
+                      <div className="tag-row">
+                        <div className="tag-chips">
+                          {txTags.length ? (
+                            txTags.map((tag) => (
+                              <button
+                                type="button"
+                                className="tag-chip"
+                                key={`${tx.id}-${tag}`}
+                                onClick={() => handleRemoveTag(tx.id, tag)}
+                              >
+                                {tag} ×
+                              </button>
+                            ))
+                          ) : (
+                            <span className="no-tags">Nessun tag</span>
+                          )}
+                        </div>
+                        <div className="tag-input-row">
+                          <input
+                            type="text"
+                            value={tagDrafts[tx.id] ?? ""}
+                            onChange={(event) => handleTagDraftChange(tx.id, event.target.value)}
+                            placeholder="Aggiungi tag"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddTag(tx.id)}
+                            disabled={
+                              tagMutations[tx.id] ||
+                              ((tagDrafts[tx.id]?.trim().length ?? 0) === 0)
+                            }
+                          >
+                            {tagMutations[tx.id] ? "..." : "Tagga"}
+                          </button>
+                        </div>
+                        <div className="tag-suggestion-actions">
+                          <button
+                            type="button"
+                            onClick={() => handleFetchTagSuggestions(tx.id)}
+                            disabled={Boolean(suggestionLoading)}
+                          >
+                            {suggestionLoading ? "..." : "Suggerisci tag AI"}
+                          </button>
+                          {suggestionError && (
+                            <small className="tag-suggestion-error">{suggestionError}</small>
+                          )}
+                        </div>
+                        {suggestion && (
+                          <div className="tag-suggestion-panel">
+                            <small className="tag-suggestion-reason">{suggestion.reason}</small>
+                            {suggestion.suggested_tags.length ? (
+                              <div className="tag-chips">
+                                {suggestion.suggested_tags.map((suggestedTag) => {
+                                  const applied = txTags.includes(suggestedTag);
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={`${tx.id}-suggestion-${suggestedTag}`}
+                                      className={`tag-chip suggestion${applied ? " applied" : ""}`}
+                                      onClick={() => handleApplySuggestedTag(tx.id, suggestedTag)}
+                                      disabled={applied || Boolean(tagMutations[tx.id])}
+                                    >
+                                      {suggestedTag}
+                                      {applied && <span>✓</span>}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <small className="tag-suggestion-empty">
+                                Nessun tag suggerito, riprova più tardi.
+                              </small>
+                            )}
+                          </div>
                         )}
                       </div>
-                      <div className="tag-input-row">
-                        <input
-                          type="text"
-                          value={tagDrafts[tx.id] ?? ""}
-                          onChange={(event) => handleTagDraftChange(tx.id, event.target.value)}
-                          placeholder="Aggiungi tag"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddTag(tx.id)}
-                          disabled={
-                            tagMutations[tx.id] ||
-                            ((tagDrafts[tx.id]?.trim().length ?? 0) === 0)
-                          }
-                        >
-                          {tagMutations[tx.id] ? "..." : "Tagga"}
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p>Inizia selezionando una categoria o importa dati.</p>

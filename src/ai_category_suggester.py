@@ -21,20 +21,24 @@ SYSTEM_PROMPT = (
     "Sei estremamente sintetico e rispondi sempre con JSON valido."
 )
 
-DEFAULT_MODEL = os.environ.get("OPENAI_CATEGORY_MODEL", "gpt-4o-mini")
+DEFAULT_MODEL = (
+    os.environ.get("OPENAI_CATEGORY_MODEL")
+    or os.environ.get("OPENAI_MODEL")
+    or "gpt-4o-mini"
+)
 
 
 def _get_client() -> OpenAI:
     """
-    Return an OpenAI client using the OPENAI_API_KEY env var.
+    Return an OpenAI client using the OPENAI_KEY env var.
     """
     if OpenAI is None:
         raise RuntimeError(
             "Missing dependency 'openai'. Install it (pip install openai) to enable AI categorization."
         ) from _OPENAI_IMPORT_ERROR
-    api_key = os.environ.get("OPENAI_API_KEY")
+    api_key = os.environ.get("OPENAI_KEY")
     if not api_key:
-        raise RuntimeError("Missing OPENAI_API_KEY environment variable")
+        raise RuntimeError("Missing OPENAI_KEY environment variable")
     return OpenAI(api_key=api_key)
 
 

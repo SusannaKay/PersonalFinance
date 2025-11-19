@@ -5,9 +5,11 @@ import argparse
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 import pandas as pd
+
+from src.amount_utils import normalize_amount_value
 
 DB_PATH = Path("bank_cleaner.db")
 
@@ -180,17 +182,10 @@ def _normalize_date(value: object) -> str:
 def _coerce_amount_value(value) -> float:
     if value is None:
         raise ValueError("amount is required")
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if not text:
-        raise ValueError("amount is empty")
-    text = text.replace(" ", "")
-    if text.count(",") == 1 and text.count(".") <= 1:
-        integer_part, decimal_part = text.rsplit(",", 1)
-        integer_part = integer_part.replace(".", "")
-        text = f"{integer_part}.{decimal_part}"
-    return float(text)
+    normalized = normalize_amount_value(value)
+    if normalized is None:
+        raise ValueError("amount is empty or invalid")
+    return normalized
 
 
 def _clean_text(value: object) -> str | None:
@@ -202,18 +197,38 @@ def _clean_text(value: object) -> str | None:
     return text or None
 
 
-def _row_signature(row: sqlite3.Row | Dict[str, object]) -> Tuple:
-    amount = row.get("amount")
-    try:
-        amount_value = _coerce_amount_value(amount) if amount is not None else None
-    except ValueError:
-        amount_value = None
-    return (
-        row.get("date"),
-        amount_value,
-        row.get("merchant_clean"),
-        row.get("account"),
+def get_transaction_by_id(conn, tx_id: int) -> Dict[str, Any] | None:
+    """
+    Load a single transaction row by id and return it as a dict with at least:
+      - id
+      - date
+      - merchant_clean
+      - merchant_raw
+      - amount
+      - category_id
+    Return None if not found.
+    """
+
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT id, date, merchant_clean, merchant_raw, amount, category_id
+        FROM transactions
+        WHERE id = ?
+        """,
+        (tx_id,),
     )
+    row = cur.fetchone()
+    if not row:
+        return None
+    return {
+        "id": int(row["id"]),
+        "date": row["date"],
+        "merchant_clean": row["merchant_clean"],
+        "merchant_raw": row["merchant_raw"],
+        "amount": row["amount"],
+        "category_id": row["category_id"],
+    }
 
 
 def get_merchant_category_rule(

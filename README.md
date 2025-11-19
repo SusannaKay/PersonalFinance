@@ -40,11 +40,12 @@ Esempi di directory locali (non versionate):
 ## Variabili d'ambiente utili
 | Nome | Descrizione |
 | --- | --- |
-| `BANK_CLEANER_AI_ENABLED` | `"1"/"true"` per abilitare i suggerimenti AI sui merchant |
-| `BANK_CLEANER_AI_KEY` / `OPENAI_API_KEY` | API key per il modello usato in `ai_merchant_mapper` |
-| `BANK_CLEANER_AI_MODEL` | Modello chat completions per la pulizia merchant (default `gpt-4o-mini`) |
-| `BANK_CLEANER_AI_ENDPOINT` | Endpoint compatibile OpenAI |
-| `OPENAI_CATEGORY_MODEL` | Modello per la classificazione categorie |
+| `AI_ENABLED` | `"1"/"true"` per attivare i suggerimenti AI sui merchant |
+| `OPENAI_KEY` | API key usata da tutti i moduli AI |
+| `OPENAI_MODEL` | Modello chat completions di default (es. `gpt-4o-mini`) |
+| `OPENAI_ENDPOINT` | Endpoint compatibile OpenAI per le chiamate HTTP dirette (`ai_merchant_mapper`) |
+| `OPENAI_CATEGORY_MODEL` | (Opzionale) override del modello per la classificazione categorie |
+| `OPENAI_TAG_MODEL` | (Opzionale) override del modello per il suggerimento tag |
 
 Le variabili possono essere definite in `.env` (già ignorato da git).
 

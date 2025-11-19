@@ -14,19 +14,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from analytics import compute_behavior_features
+from analytics import compute_behavior_features, compute_behavior_trend
 from db import (
     CATEGORIES,
     add_tag_to_transaction,
     delete_transaction,
     get_category_label,
     get_connection,
+    get_transaction_by_id,
     remove_tag_from_transaction,
     save_transactions_from_df,
     set_merchant_category_override,
 )
 
-from .ai_behavior_insights import generate_behavior_insights
+from .ai_behavior_insights import (
+    generate_behavior_insights,
+    generate_behavior_insights_with_trend,
+)
+from .amount_utils import normalize_amount_series
+from .ai_tag_suggester import suggest_tags_for_transaction
 from .category_assigner import assign_category_smart
 from .ingestion import load_and_normalize
 from .merchant_cleaner import clean_merchant, is_readable
@@ -99,6 +105,14 @@ class BehaviorInsights(BaseModel):
     year: int
     month: int
     features: Dict[str, Any]
+    insights: Dict[str, Any]
+
+
+class BehaviorInsightsExtended(BaseModel):
+    year: int
+    month: int
+    features: Dict[str, Any]
+    trend: Dict[str, Any]
     insights: Dict[str, Any]
 
 
@@ -178,24 +192,10 @@ class TransactionTagsResponse(BaseModel):
     tags: List[str]
 
 
-def _coerce_amount(series: pd.Series) -> pd.Series:
-    def normalize(value):
-        if value is None:
-            return None
-        text = str(value).strip()
-        if not text:
-            return None
-        text = text.replace(" ", "")
-        if text.count(",") == 1 and text.count(".") <= 1:
-            integer_part, decimal_part = text.rsplit(",", 1)
-            integer_part = integer_part.replace(".", "")
-            text = f"{integer_part}.{decimal_part}"
-        try:
-            return float(text)
-        except ValueError:
-            return None
-
-    return pd.to_numeric(series.apply(normalize), errors="coerce")
+class TagSuggestion(BaseModel):
+    transaction_id: int
+    suggested_tags: List[str]
+    reason: str
 
 
 def _safe_value(value: Optional[str]) -> Optional[str]:
@@ -425,6 +425,32 @@ def get_monthly_behavior_insights(year: int, month: int) -> BehaviorInsights:
     )
 
 
+@app.get("/behavior/insights-completi", response_model=BehaviorInsightsExtended)
+def get_behavior_insights_completi(year: int, month: int) -> BehaviorInsightsExtended:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        features = compute_behavior_features(conn, year, month)
+        trend = compute_behavior_trend(conn, year, month, window_months=3)
+    finally:
+        conn.close()
+
+    insights = generate_behavior_insights_with_trend(features, trend)
+    return BehaviorInsightsExtended(
+        year=year,
+        month=month,
+        features=features,
+        trend=trend,
+        insights=insights,
+    )
+
+
 @app.get("/categories", response_model=List[CategoryInfo])
 def list_categories() -> List[CategoryInfo]:
     return [
@@ -588,6 +614,40 @@ def get_category_transactions(year: int, month: int, category_id: str) -> Catego
     )
 
 
+@app.get("/transactions/{tx_id}/tag-suggestions", response_model=TagSuggestion)
+def get_tag_suggestions_for_transaction(tx_id: int) -> TagSuggestion:
+    conn = get_connection()
+    try:
+        transaction = get_transaction_by_id(conn, tx_id)
+    finally:
+        conn.close()
+
+    if not transaction:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+
+    transaction_payload = {
+        "id": transaction.get("id"),
+        "date": transaction.get("date"),
+        "merchant_clean": transaction.get("merchant_clean"),
+        "merchant_raw": transaction.get("merchant_raw"),
+        "amount": transaction.get("amount"),
+        "category_id": transaction.get("category_id"),
+    }
+
+    result = suggest_tags_for_transaction(transaction_payload)
+    suggested_tags = result.get("tags") if isinstance(result, dict) else []
+    if not isinstance(suggested_tags, list):
+        suggested_tags = []
+    reason = result.get("reason") if isinstance(result, dict) else ""
+    reason_text = str(reason).strip() if reason else "Motivazione non fornita"
+
+    return TagSuggestion(
+        transaction_id=tx_id,
+        suggested_tags=[str(tag) for tag in suggested_tags if isinstance(tag, str)],
+        reason=reason_text,
+    )
+
+
 @app.post(
     "/transactions/{transaction_id}/tags",
     response_model=TransactionTagsResponse,
@@ -659,7 +719,7 @@ async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse
         readable_merchants = int(df["merchant_clean"].apply(is_readable).sum())
         readable_ratio = readable_merchants / total_transactions if total_transactions else 0.0
 
-        amounts = _coerce_amount(df.get("amount", pd.Series(dtype=float)))
+        amounts = normalize_amount_series(df.get("amount", pd.Series(dtype=float)))
         df["amount_numeric"] = amounts.fillna(0.0)
         category_summary_df = (
             df.groupby("category")["amount_numeric"].agg(count="size", amount_sum="sum").reset_index()
@@ -682,7 +742,7 @@ async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse
         sample: List[CleanedRowSample] = []
         if not sample_rows.empty:
             coerced_sample_amounts = (
-                _coerce_amount(sample_rows["amount"])
+                normalize_amount_series(sample_rows["amount"])
                 if "amount" in sample_rows.columns
                 else None
             )

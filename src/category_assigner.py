@@ -14,6 +14,7 @@ from db import (
 )
 
 from .ai_category_suggester import suggest_category_ai
+from .amount_utils import normalize_amount_value
 
 KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
     "groceries": [
@@ -110,27 +111,6 @@ def _normalize_text_lower(value: object) -> str | None:
     return text.lower() if text else None
 
 
-def _coerce_amount(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        if isinstance(value, float) and math.isnan(value):
-            return None
-        return float(value)
-    text = str(value).strip()
-    if not text:
-        return None
-    text = text.replace(" ", "")
-    if text.count(",") == 1 and text.count(".") <= 1:
-        integer_part, decimal_part = text.rsplit(",", 1)
-        integer_part = integer_part.replace(".", "")
-        text = f"{integer_part}.{decimal_part}"
-    try:
-        return float(text)
-    except ValueError:
-        return None
-
-
 def assign_category_by_keywords(
     merchant_clean: str, description: str | None
 ) -> str:
@@ -178,7 +158,7 @@ def assign_category_smart(
     if kw_id != "unknown":
         return kw_id
 
-    amount_value = _coerce_amount(amount)
+    amount_value = normalize_amount_value(amount)
     raw_value = _normalize_text(merchant_raw)
     ai_id, _reason = suggest_category_ai(
         normalized_clean, raw_value, amount_value

@@ -18,13 +18,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 CONFIG_PATH = Path("config/merchant_ai_mappings.json")
-AI_ENABLED = os.getenv("BANK_CLEANER_AI_ENABLED", "0").lower() in {"1", "true", "yes"}
-API_KEY = os.getenv("BANK_CLEANER_AI_KEY") or os.getenv("OPENAI_API_KEY")
-MODEL_NAME = os.getenv("BANK_CLEANER_AI_MODEL", "gpt-4o-mini")
-API_ENDPOINT = os.getenv(
-    "BANK_CLEANER_AI_ENDPOINT",
-    "https://api.openai.com/v1/chat/completions",
-)
+AI_ENABLED = os.getenv("AI_ENABLED", "0").lower() in {"1", "true", "yes"}
+API_KEY = os.getenv("OPENAI_KEY")
+MODEL_NAME = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+API_ENDPOINT = os.getenv("OPENAI_ENDPOINT", "https://api.openai.com/v1/chat/completions")
 
 _CACHE: Optional[Dict[str, str]] = None
 _CACHE_HITS_RUN = 0

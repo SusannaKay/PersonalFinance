@@ -618,6 +618,40 @@ th {
   color: #475569;
 }
 
+.tag-suggestion-actions {
+  margin-top: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tag-suggestion-error {
+  color: #dc2626;
+  font-size: 0.8rem;
+}
+
+.tag-suggestion-panel {
+  margin-top: 0.6rem;
+}
+
+.tag-suggestion-reason {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-style: italic;
+  color: #475569;
+}
+
+.tag-suggestion-empty {
+  color: #475569;
+}
+
+.tag-chip.suggestion.applied {
+  background: #bbf7d0;
+  color: #065f46;
+  cursor: default;
+  pointer-events: none;
+}
+
 .trend-transactions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -996,6 +1030,179 @@ th {
   margin: 0.5rem 0 0;
   padding-left: 1.25rem;
   line-height: 1.5;
+}
+
+.insight-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.insight-dashboard-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.insight-subtitle {
+  margin: 0.5rem 0 0;
+  color: #475569;
+}
+
+.insight-controls {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.insight-controls label {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.insight-controls input,
+.insight-controls select {
+  margin-top: 0.35rem;
+  border-radius: 10px;
+  border: 1px solid #d0d7ee;
+  padding: 0.5rem 0.75rem;
+}
+
+.insight-controls button {
+  border: none;
+  border-radius: 12px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+  padding: 0.65rem 1.5rem;
+  cursor: pointer;
+}
+
+.insight-controls button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.insight-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.insight-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.insight-monthly-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.insight-block {
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.insight-block h4 {
+  margin: 0;
+}
+
+.insight-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.75rem;
+}
+
+.insight-trend-table-wrapper {
+  overflow-x: auto;
+}
+
+.insight-trend-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.insight-trend-table th,
+.insight-trend-table td {
+  text-align: left;
+  padding: 0.6rem 0.4rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.insight-trend-table tr.current {
+  background: #eef2ff;
+  font-weight: 600;
+}
+
+.trend-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 1rem;
+}
+
+.trend-summary ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  line-height: 1.4;
+}
+
+.insight-ai-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.insight-ai-grid article {
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 1rem;
+}
+
+.insight-ai-grid h4 {
+  margin-top: 0;
+}
+
+.insight-ai-grid ul,
+.insight-ai-grid ol {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.insight-rules-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.insight-rules-form label {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.insight-rules-form textarea {
+  margin-top: 0.35rem;
+  border-radius: 12px;
+  border: 1px solid #d0d7ee;
+  padding: 0.75rem;
+  min-height: 100px;
+  resize: vertical;
+  font-family: inherit;
 }
 
 @media (max-width: 768px) {

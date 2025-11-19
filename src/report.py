@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 import pandas as pd
 from jinja2 import Template
 
+from .amount_utils import normalize_amount_series
 from .merchant_cleaner import is_readable
 
 REPORT_TEMPLATE = Template(
@@ -71,33 +72,10 @@ REPORT_TEMPLATE = Template(
 )
 
 
-def _coerce_amounts(series: pd.Series) -> pd.Series:
-    def normalize(value: Any) -> Any:
-        if value is None:
-            return value
-        try:
-            if isinstance(value, (int, float)):
-                return value
-            text = str(value).strip()
-            if not text:
-                return None
-            if "," in text and text.count(",") == 1:
-                # Handle continental decimal formats such as "1.234,56".
-                integer_part, decimal_part = text.rsplit(",", 1)
-                integer_part = integer_part.replace(".", "")
-                text = f"{integer_part}.{decimal_part}"
-            return float(text)
-        except ValueError:
-            return None
-
-    normalized = series.apply(normalize)
-    return pd.to_numeric(normalized, errors="coerce")
-
-
 def _build_category_summary(df: pd.DataFrame) -> List[Dict[str, Any]]:
     if df.empty or "category" not in df.columns:
         return []
-    amounts = _coerce_amounts(df.get("amount", pd.Series(dtype=float)))
+    amounts = normalize_amount_series(df.get("amount", pd.Series(dtype=float)))
     working = df.copy()
     working["amount_numeric"] = amounts
     grouped = (

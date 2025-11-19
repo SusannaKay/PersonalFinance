@@ -1,32 +1,11 @@
 import React, { useMemo, useState } from "react";
 import type { BehaviorInsightsResponse } from "../api";
 import { fetchBehaviorInsights } from "../api";
+import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
 
 type BehaviorInsightsPanelProps = {
   apiBaseUrl: string;
 };
-
-const MONTH_LABELS = [
-  "Gennaio",
-  "Febbraio",
-  "Marzo",
-  "Aprile",
-  "Maggio",
-  "Giugno",
-  "Luglio",
-  "Agosto",
-  "Settembre",
-  "Ottobre",
-  "Novembre",
-  "Dicembre",
-];
-
-const formatCurrency = (value: number) =>
-  value.toLocaleString("it-IT", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  });
 
 const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({ apiBaseUrl }) => {
   const now = useMemo(() => new Date(), []);
