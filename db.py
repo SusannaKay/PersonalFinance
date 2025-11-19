@@ -510,6 +510,53 @@ def get_category_label(category_id: str) -> str:
     return CATEGORIES.get(category_id, category_id)
 
 
+def get_category_monthly_trend(
+    conn,
+    category_id: str,
+    year: int,
+) -> Dict[str, Any]:
+    """
+    Compute monthly expenses for the provided category and year.
+    """
+
+    if not category_id:
+        raise ValueError("category_id is required")
+
+    start_key = f"{year:04d}-01-01"
+    end_key = f"{year + 1:04d}-01-01"
+    monthly_totals = {month: 0.0 for month in range(1, 13)}
+
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT strftime('%m', date) AS month_key, SUM(amount) AS total
+        FROM transactions
+        WHERE category_id = ? AND date >= ? AND date < ? AND amount < 0
+        GROUP BY month_key
+        """,
+        (category_id, start_key, end_key),
+    )
+    for row in cur.fetchall():
+        month_key = row[0]
+        if not month_key:
+            continue
+        try:
+            month_number = int(month_key)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= month_number <= 12:
+            monthly_totals[month_number] = float(row[1] or 0.0)
+
+    return {
+        "category_id": category_id,
+        "year": year,
+        "points": [
+            {"month": month, "amount": monthly_totals[month]}
+            for month in range(1, 13)
+        ],
+    }
+
+
 def set_merchant_category_override(merchant_clean: str, category_id: str) -> int:
     if not merchant_clean:
         raise ValueError("merchant_clean is required")

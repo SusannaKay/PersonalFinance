@@ -19,6 +19,7 @@ from db import (
     CATEGORIES,
     add_tag_to_transaction,
     delete_transaction,
+    get_category_monthly_trend,
     get_category_label,
     get_connection,
     get_transaction_by_id,
@@ -143,6 +144,17 @@ class MonthlySummary(BaseModel):
     by_category: List[MonthlyCategorySummary]
     by_tag: List[TagSummary]
     top_merchants: List[TopMerchant]
+
+
+class CategoryMonthlyPoint(BaseModel):
+    month: int
+    amount: float
+
+
+class CategoryMonthlyTrend(BaseModel):
+    category_id: str
+    year: int
+    points: List[CategoryMonthlyPoint]
 
 
 class CategoryInfo(BaseModel):
@@ -611,6 +623,38 @@ def get_category_transactions(year: int, month: int, category_id: str) -> Catego
         category_id=normalized_category,
         category_label=get_category_label(normalized_category),
         transactions=transactions,
+    )
+
+
+@app.get(
+    "/categories/{category_id}/monthly-trend",
+    response_model=CategoryMonthlyTrend,
+)
+def get_category_monthly_trend_api(category_id: str, year: int) -> CategoryMonthlyTrend:
+    """
+    Return the monthly expense totals for the requested category and year.
+    """
+
+    normalized_category = (category_id or "").strip()
+    if not normalized_category:
+        raise HTTPException(status_code=400, detail="category_id is required")
+
+    conn = get_connection()
+    try:
+        trend = get_category_monthly_trend(conn, normalized_category, year)
+    finally:
+        conn.close()
+
+    return CategoryMonthlyTrend(
+        category_id=trend["category_id"],
+        year=trend["year"],
+        points=[
+            CategoryMonthlyPoint(
+                month=int(point["month"]),
+                amount=float(point["amount"]),
+            )
+            for point in trend["points"]
+        ],
     )
 
 

@@ -103,6 +103,17 @@ export type TagSuggestion = {
   reason: string;
 };
 
+export type CategoryMonthlyPoint = {
+  month: number;
+  amount: number;
+};
+
+export type CategoryMonthlyTrend = {
+  category_id: string;
+  year: number;
+  points: CategoryMonthlyPoint[];
+};
+
 export async function fetchTagSuggestions(
   baseUrl: string,
   txId: number
@@ -110,6 +121,23 @@ export async function fetchTagSuggestions(
   const res = await fetch(`${baseUrl}/transactions/${txId}/tag-suggestions`);
   if (!res.ok) {
     throw new Error(`Failed to fetch tag suggestions: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchCategoryMonthlyTrend(
+  baseUrl: string,
+  categoryId: string,
+  year: number
+): Promise<CategoryMonthlyTrend> {
+  const params = new URLSearchParams({
+    year: String(year),
+  });
+  const res = await fetch(
+    `${baseUrl}/categories/${categoryId}/monthly-trend?${params.toString()}`
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to fetch category monthly trend: ${res.status}`);
   }
   return res.json();
 }

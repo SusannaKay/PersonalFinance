@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import "./App.css";
 import BehaviorInsightsPanel from "./components/BehaviorInsightsPanel";
 import InsightDashboard from "./components/InsightDashboard";
+import CategoryTrendChart from "./components/CategoryTrendChart";
 import { fetchTagSuggestions } from "./api";
 import type { TagSuggestion } from "./api";
 import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
@@ -1499,6 +1500,12 @@ const App: React.FC = () => {
               </div>
             </div>
           </header>
+          {selectedCategory && (
+            <CategoryTrendChart
+              apiBaseUrl={API_BASE_URL}
+              categoryId={selectedCategory.category_id}
+            />
+          )}
           {categoryMerchantsError && <div className="error">{categoryMerchantsError}</div>}
           {reassignError && <div className="error">{reassignError}</div>}
           {categoryListError && <div className="error">{categoryListError}</div>}
