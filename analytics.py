@@ -271,3 +271,126 @@ def compute_behavior_trend(
             },
         },
     }
+
+
+def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
+    """
+    Aggregate income/expenses, categories, tags and top merchants for a month.
+    """
+
+    start_date, end_date = _month_range(year, month)
+    from_key = start_date.isoformat()
+    to_key = end_date.isoformat()
+    cur = conn.cursor()
+
+    cur.execute(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0.0) AS total_income,
+            COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0.0) AS total_expenses
+        FROM transactions
+        WHERE date >= ? AND date < ?
+        """,
+        (from_key, to_key),
+    )
+    income_row = cur.fetchone() or (0.0, 0.0)
+    total_income = float(income_row[0] or 0.0)
+    total_expenses = float(income_row[1] or 0.0)
+    net = float(total_income + total_expenses)
+
+    cur.execute(
+        """
+        SELECT
+            t.category_id,
+            COALESCE(c.label, t.category_id) AS label,
+            SUM(t.amount) AS amount_sum
+        FROM transactions AS t
+        LEFT JOIN categories AS c ON c.id = t.category_id
+        WHERE t.date >= ? AND t.date < ?
+        GROUP BY t.category_id, label
+        ORDER BY ABS(amount_sum) DESC
+        """,
+        (from_key, to_key),
+    )
+    by_category = [
+        {
+            "category_id": row[0],
+            "label": row[1],
+            "amount_sum": float(row[2] or 0.0),
+        }
+        for row in cur.fetchall()
+    ]
+
+    cur.execute(
+        """
+        SELECT
+            tg.name,
+            SUM(t.amount) AS amount_sum
+        FROM transactions AS t
+        JOIN transaction_tags AS tt ON tt.transaction_id = t.id
+        JOIN tags AS tg ON tg.id = tt.tag_id
+        WHERE t.date >= ? AND t.date < ?
+        GROUP BY tg.name
+        ORDER BY ABS(amount_sum) DESC
+        """,
+        (from_key, to_key),
+    )
+    by_tag = [
+        {
+            "tag": row[0],
+            "amount_sum": float(row[1] or 0.0),
+        }
+        for row in cur.fetchall()
+    ]
+
+    cur.execute(
+        """
+        SELECT
+            merchant_clean,
+            SUM(amount) AS total_spent,
+            COUNT(*) AS transactions_count
+        FROM transactions
+        WHERE amount < 0 AND date >= ? AND date < ?
+        GROUP BY merchant_clean
+        ORDER BY ABS(total_spent) DESC
+        LIMIT 5
+        """,
+        (from_key, to_key),
+    )
+    top_merchants = [
+        {
+            "merchant_clean": row[0],
+            "total_spent": float(row[1] or 0.0),
+            "transactions_count": int(row[2] or 0),
+        }
+        for row in cur.fetchall()
+    ]
+
+    return {
+        "year": year,
+        "month": month,
+        "total_income": total_income,
+        "total_expenses": total_expenses,
+        "net": net,
+        "by_category": by_category,
+        "by_tag": by_tag,
+        "top_merchants": top_merchants,
+    }
+
+
+def build_monthly_recap_input(conn, year: int, month: int) -> Dict[str, Any]:
+    """
+    Build the bundle passed to the LLM for the Level 4 recap feature.
+    """
+
+    behavior_features = compute_behavior_features(conn, year, month)
+    trend = compute_behavior_trend(conn, year, month, window_months=3)
+    monthly_summary = compute_monthly_summary(conn, year, month)
+
+    return {
+        "year": year,
+        "month": month,
+        "behavior_features": behavior_features,
+        "trend_3m": trend,
+        "monthly_summary": monthly_summary,
+    }

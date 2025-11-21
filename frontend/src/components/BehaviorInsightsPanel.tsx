@@ -5,15 +5,22 @@ import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
 
 type BehaviorInsightsPanelProps = {
   apiBaseUrl: string;
+  year: number;
+  month: number;
 };
 
-const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({ apiBaseUrl }) => {
-  const now = useMemo(() => new Date(), []);
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({
+  apiBaseUrl,
+  year,
+  month,
+}) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<BehaviorInsightsResponse | null>(null);
+  const currentPeriodLabel = useMemo(
+    () => `${MONTH_LABELS[month - 1] ?? month} ${year}`,
+    [month, year]
+  );
 
   const handleGenerate = async () => {
     setLoading(true);
@@ -27,11 +34,6 @@ const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({ apiBaseUr
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    void handleGenerate();
   };
 
   const featureMetrics = useMemo(() => {
@@ -72,34 +74,14 @@ const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({ apiBaseUr
           <p className="section-label">Insight comportamentali</p>
           <h2>Capisci come stai spendendo questo mese</h2>
         </div>
-        <form className="behavior-controls" onSubmit={handleSubmit}>
-          <label>
-            Anno
-            <input
-              type="number"
-              min="2000"
-              max="2100"
-              value={year}
-              onChange={(event) => {
-                const nextYear = parseInt(event.target.value, 10);
-                setYear(Number.isNaN(nextYear) ? year : nextYear);
-              }}
-            />
-          </label>
-          <label>
-            Mese
-            <select value={month} onChange={(event) => setMonth(Number(event.target.value))}>
-              {MONTH_LABELS.map((label, index) => (
-                <option key={label} value={index + 1}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" disabled={loading}>
+        <div className="behavior-controls">
+          <p className="behavior-period">
+            Periodo: <strong>{currentPeriodLabel}</strong>
+          </p>
+          <button type="button" onClick={() => void handleGenerate()} disabled={loading}>
             {loading ? "Sto generando..." : "Genera insight"}
           </button>
-        </form>
+        </div>
       </header>
 
       {error && <div className="error">{error}</div>}

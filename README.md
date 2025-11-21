@@ -5,7 +5,7 @@ Pipeline completa per normalizzare estratti conto multi-banca, ripulire i nomi d
 ## Funzionalità principali
 - **Ingestion intelligente**: importa CSV/Excel/HTML, memorizza i mapping delle colonne e gestisce anche l'export PayPal (`src/ingestion.py`).
 - **Pulizia merchant**: rimuove prefissi, token casuali e caratteri rumorosi, calcola metriche di leggibilità e usa cache AI opzionale (`src/merchant_cleaner.py`, `src/ai_merchant_mapper.py`).
-- **Assegnazione categorie**: combina regole salvate su DB, storico transazioni, keyword matching e fallback AI (`src/category_assigner.py`, `src/ai_category_suggester.py`).
+- **Assegnazione categorie**: combina regole salvate su DB, storico transazioni, dizionari di keyword e una knowledge base locale (`config/merchant_category_hints.json`) senza più dipendere da modelli AI (`src/category_assigner.py`).
 - **Reporting**: esporta CSV normalizzati e un report HTML con breakdown per categoria e KPI di leggibilità (`src/report.py` + `output/`).
 - **API FastAPI**: endpoint per caricamento file, riepiloghi mensili, gestione tag, override categorie e download dei dati (`src/api.py`, `run_api.py`).
 - **Dashboard React/Vite**: UI single-page per monitorare budget, categorie, trend e transazioni (`frontend/`).
@@ -36,6 +36,10 @@ Esempi di directory locali (non versionate):
 - `bank_cleaner.db` → database SQLite
 - `config/mappings.json` → mapping colonne per banca
 - `config/merchant_ai_mappings.json` → cache per suggerimenti AI
+- `config/merchant_category_hints.json` → knowledge base locale di indizi merchant → categoria
+
+### Knowledge base locale per le categorie
+Per replicare il flusso “cerco indizi → decido una categoria” puoi mantenere un dizionario personalizzato in `config/merchant_category_hints.json`. Ogni chiave è una stringa (anche parziale) da cercare nel merchant ripulito, nel `merchant_raw` o nella descrizione; il valore è il relativo `category_id` (puoi usare sia gli ID inglesi sia le label italiane). Durante la pipeline `assign_category_smart` consulta prima questo file e assegna immediatamente la categoria se trova un match, senza necessità di modelli AI. Aggiornare il file significa quindi trasferire nel software gli appunti che raccogli online quando indaghi un merchant sconosciuto.
 
 ## Variabili d'ambiente utili
 | Nome | Descrizione |
@@ -44,7 +48,6 @@ Esempi di directory locali (non versionate):
 | `OPENAI_KEY` | API key usata da tutti i moduli AI |
 | `OPENAI_MODEL` | Modello chat completions di default (es. `gpt-4o-mini`) |
 | `OPENAI_ENDPOINT` | Endpoint compatibile OpenAI per le chiamate HTTP dirette (`ai_merchant_mapper`) |
-| `OPENAI_CATEGORY_MODEL` | (Opzionale) override del modello per la classificazione categorie |
 | `OPENAI_TAG_MODEL` | (Opzionale) override del modello per il suggerimento tag |
 
 Le variabili possono essere definite in `.env` (già ignorato da git).

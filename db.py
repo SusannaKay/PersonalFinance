@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
+import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple, Sequence
 
 import pandas as pd
 
@@ -13,7 +14,7 @@ from src.amount_utils import normalize_amount_value
 
 DB_PATH = Path("bank_cleaner.db")
 
-CATEGORIES = {
+BASE_CATEGORIES = {
     "housing": "Casa & Bollette",
     "groceries": "Spesa Alimentare",
     "health": "Salute & Benessere",
@@ -30,8 +31,17 @@ CATEGORIES = {
     "unknown": "Non riconosciuto",
 }
 
-CATEGORY_LABEL_TO_ID = {label: cat_id for cat_id, label in CATEGORIES.items()}
-CATEGORY_LABEL_TO_ID.setdefault("Non riconosciuto", "unknown")
+CATEGORIES = dict(BASE_CATEGORIES)
+DEFAULT_CATEGORY_IDS = set(BASE_CATEGORIES.keys())
+
+
+def _rebuild_category_mappings() -> None:
+    global CATEGORY_LABEL_TO_ID
+    CATEGORY_LABEL_TO_ID = {label: cat_id for cat_id, label in CATEGORIES.items()}
+    CATEGORY_LABEL_TO_ID.setdefault("Non riconosciuto", "unknown")
+
+
+_rebuild_category_mappings()
 
 CATEGORY_ALIAS_TO_ID = {
     "food & groceries": "groceries",
@@ -152,6 +162,205 @@ def _ensure_category_exists(cur: sqlite3.Cursor, category_id: str) -> None:
         "INSERT OR IGNORE INTO categories (id, label) VALUES (?, ?)",
         (category_id, label),
     )
+
+
+def _reload_categories_from_rows(rows: Iterable[sqlite3.Row]) -> None:
+    CATEGORIES.clear()
+    for row in rows:
+        cat_id = str(row["id"])
+        label = str(row["label"] or cat_id)
+        CATEGORIES[cat_id] = label
+    _rebuild_category_mappings()
+
+
+def reload_categories_from_db() -> None:
+    """
+    Refresh the in-memory category mappings from the SQLite database, if present.
+    """
+
+    if not DB_PATH.exists():
+        return
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT id, label FROM categories")
+        rows = cur.fetchall()
+    except sqlite3.OperationalError:
+        # Database/tables not initialised yet; keep default categories.
+        return
+    finally:
+        conn.close()
+
+    if rows:
+        _reload_categories_from_rows(rows)
+
+
+def _slugify_category_label(label: str) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+    candidate = normalized or "categoria"
+    suffix = 2
+    while candidate in CATEGORIES:
+        candidate = f"{normalized or 'categoria'}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def create_category(label: str) -> Dict[str, str]:
+    normalized_label = (label or "").strip()
+    if not normalized_label:
+        raise ValueError("label is required")
+
+    category_id = _slugify_category_label(normalized_label)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT 1 FROM categories WHERE LOWER(label) = LOWER(?)",
+            (normalized_label,),
+        )
+        if cur.fetchone():
+            raise ValueError("Categoria già esistente")
+        cur.execute(
+            "INSERT INTO categories (id, label) VALUES (?, ?)",
+            (category_id, normalized_label),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError as exc:
+        raise ValueError("Categoria già esistente") from exc
+    finally:
+        conn.close()
+
+    CATEGORIES[category_id] = normalized_label
+    _rebuild_category_mappings()
+    return {"id": category_id, "label": normalized_label}
+
+
+def update_category_label(category_id: str, label: str) -> Dict[str, str]:
+    normalized_id = (category_id or "").strip()
+    normalized_label = (label or "").strip()
+    if not normalized_id:
+        raise ValueError("category_id is required")
+    if not normalized_label:
+        raise ValueError("label is required")
+    if normalized_id not in CATEGORIES:
+        raise ValueError("Categoria non trovata")
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id FROM categories WHERE LOWER(label) = LOWER(?) AND id != ?",
+            (normalized_label, normalized_id),
+        )
+        if cur.fetchone():
+            raise ValueError("Esiste già una categoria con questo nome")
+
+        cur.execute(
+            "UPDATE categories SET label = ? WHERE id = ?",
+            (normalized_label, normalized_id),
+        )
+        if cur.rowcount == 0:
+            raise ValueError("Categoria non trovata")
+        conn.commit()
+    finally:
+        conn.close()
+
+    CATEGORIES[normalized_id] = normalized_label
+    _rebuild_category_mappings()
+    return {"id": normalized_id, "label": normalized_label}
+
+
+def delete_category(category_id: str) -> None:
+    normalized_id = (category_id or "").strip()
+    if not normalized_id:
+        raise ValueError("category_id is required")
+    if normalized_id == "unknown":
+        raise ValueError("Impossibile eliminare la categoria 'unknown'")
+    if normalized_id in DEFAULT_CATEGORY_IDS:
+        raise ValueError("Impossibile eliminare una categoria predefinita")
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT COUNT(1) FROM transactions WHERE category_id = ?",
+            (normalized_id,),
+        )
+        if cur.fetchone()[0]:
+            raise ValueError("Categoria utilizzata da transazioni esistenti")
+        cur.execute(
+            "SELECT COUNT(1) FROM merchant_category_overrides WHERE category_id = ?",
+            (normalized_id,),
+        )
+        if cur.fetchone()[0]:
+            raise ValueError("Categoria collegata a regole merchant, rimuovile prima")
+        cur.execute("DELETE FROM categories WHERE id = ?", (normalized_id,))
+        if cur.rowcount == 0:
+            raise ValueError("Categoria non trovata")
+        conn.commit()
+    finally:
+        conn.close()
+
+    CATEGORIES.pop(normalized_id, None)
+    _rebuild_category_mappings()
+
+
+def update_transactions_category(
+    transaction_ids: Sequence[int],
+    category_id: str,
+    persist_rule: bool = False,
+) -> int:
+    if not transaction_ids:
+        raise ValueError("transaction_ids is required")
+    normalized_ids: list[int] = []
+    for value in transaction_ids:
+        try:
+            tx_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if tx_id > 0:
+            normalized_ids.append(tx_id)
+    if not normalized_ids:
+        raise ValueError("transaction_ids is required")
+
+    normalized_category = (
+        category_id if category_id in CATEGORIES else _normalize_category(category_id)
+    )
+    if normalized_category not in CATEGORIES:
+        raise ValueError(f"Unknown category_id: {category_id}")
+
+    conn = get_connection()
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        cur = conn.cursor()
+        _ensure_category_exists(cur, normalized_category)
+        placeholders = ",".join("?" for _ in normalized_ids)
+        params: list[Any] = [normalized_category, *normalized_ids]
+        cur.execute(
+            f"UPDATE transactions SET category_id = ? WHERE id IN ({placeholders})",
+            params,
+        )
+        affected = cur.rowcount
+
+        if persist_rule and affected:
+            cur.execute(
+                f"SELECT DISTINCT merchant_clean FROM transactions WHERE id IN ({placeholders})",
+                normalized_ids,
+            )
+            merchant_rows = cur.fetchall()
+            for (merchant_value,) in merchant_rows:
+                if not merchant_value:
+                    continue
+                set_merchant_category_rule(
+                    merchant_value,
+                    normalized_category,
+                    source="user",
+                    conn=conn,
+                )
+        conn.commit()
+        return affected
+    finally:
+        conn.close()
 
 
 def _normalize_category(label: str | None) -> str:
@@ -611,6 +820,12 @@ def archive_tag(tag_name: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+try:
+    reload_categories_from_db()
+except Exception as exc:  # pragma: no cover - best-effort sync
+    print(f"Warning: unable to reload categories from DB: {exc}")
 
 
 def _load_csv(path: Path) -> pd.DataFrame:

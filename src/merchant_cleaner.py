@@ -7,7 +7,7 @@ module generic ensures it can evolve independently of any specific bank feed."""
 from __future__ import annotations
 
 import re
-from typing import Dict
+from typing import Dict, Optional
 
 import pandas as pd
 
@@ -62,6 +62,8 @@ PATTERN_REPLACEMENTS = [
 LONG_DIGIT_PATTERN = re.compile(r"\d{7,}")
 NON_ALNUM_PATTERN = re.compile(r"[^A-Z0-9 '&/.,-]")
 WHITESPACE_PATTERN = re.compile(r"\s+")
+SUMUP_MARKER_PATTERN = re.compile(r"SUMUP\s*\*")
+DATE_AFTER_SUMUP_PATTERN = re.compile(r"\d{4}[-/.]\d{2}[-/.]\d{2}")
 
 KNOWN_MERCHANTS: Dict[str, str] = {
     "uber": "Uber",
@@ -97,6 +99,20 @@ def _normalize_casing(value: str) -> str:
     return " ".join(normalized_parts)
 
 
+def _extract_sumup_submerchant(value: str) -> Optional[str]:
+    """Return the merchant portion that follows 'SUMUP *' up to the date, if any."""
+
+    match = SUMUP_MARKER_PATTERN.search(value)
+    if not match:
+        return None
+
+    start = match.end()
+    date_match = DATE_AFTER_SUMUP_PATTERN.search(value, start)
+    end = date_match.start() if date_match else len(value)
+    candidate = value[start:end].strip(" -_/.,")
+    return candidate or None
+
+
 def clean_merchant(merchant_raw: str) -> str:
     """Return a cleaned merchant name suitable for reporting."""
 
@@ -127,6 +143,10 @@ def clean_merchant(merchant_raw: str) -> str:
 
     for pattern in PATTERN_REPLACEMENTS:
         working = pattern.sub(" ", working)
+
+    sumup_candidate = _extract_sumup_submerchant(working)
+    if sumup_candidate:
+        working = sumup_candidate
 
     parts = [part.strip() for part in working.split("-") if part.strip()]
     if parts:
@@ -218,4 +238,3 @@ def readability_score(value: str) -> float:
     score -= punctuation_ratio * 20
     score = max(0.0, min(100.0, score))
     return score
-

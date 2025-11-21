@@ -3,8 +3,9 @@ import "./App.css";
 import BehaviorInsightsPanel from "./components/BehaviorInsightsPanel";
 import InsightDashboard from "./components/InsightDashboard";
 import CategoryTrendChart from "./components/CategoryTrendChart";
-import { fetchTagSuggestions } from "./api";
-import type { TagSuggestion } from "./api";
+import CategoryManager from "./components/CategoryManager";
+import { bulkUpdateTransactionCategory, fetchCategories, fetchTagSuggestions } from "./api";
+import type { CategoryInfo, TagSuggestion } from "./api";
 import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
 
 type CategorySummary = {
@@ -52,11 +53,6 @@ type TopMerchant = {
   merchant_clean: string;
   total_spent: number;
   transactions_count: number;
-};
-
-type CategoryInfo = {
-  id: string;
-  label: string;
 };
 
 type CategoryMerchant = {
@@ -262,6 +258,10 @@ const App: React.FC = () => {
   const [tagSuggestionsByTx, setTagSuggestionsByTx] = useState<Record<number, TagSuggestion>>({});
   const [tagSuggestionLoading, setTagSuggestionLoading] = useState<Record<number, boolean>>({});
   const [tagSuggestionErrors, setTagSuggestionErrors] = useState<Record<number, string | null>>({});
+  const [selectedTransactionIds, setSelectedTransactionIds] = useState<number[]>([]);
+  const [bulkCategoryId, setBulkCategoryId] = useState("");
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToSection = (navItem: string) => {
@@ -359,6 +359,19 @@ const App: React.FC = () => {
       setTagDirectoryError((err as Error).message);
     }
   }, []);
+
+  const refreshCategories = useCallback(async () => {
+    try {
+      const payload = await fetchCategories(API_BASE_URL);
+      setCategories(payload);
+      setCategoryListError(null);
+    } catch (err) {
+      const message =
+        (err as Error).message || "Impossibile caricare le categorie";
+      setCategoryListError(message);
+      throw err;
+    }
+  }, [setCategoryListError, setCategories]);
 
   const handleSummaryLoad = useCallback(async () => {
     setSummaryError(null);
@@ -486,6 +499,17 @@ const App: React.FC = () => {
         const payload = await response.json().catch(() => ({ detail: "Errore" }));
         throw new Error(payload.detail || "Impossibile riassegnare il merchant");
       }
+      setCategoryMerchants((prev) =>
+        prev.filter((merchantRow) => merchantRow.merchant_clean !== merchant)
+      );
+      setCategoryTransactions((prev) =>
+        prev.filter((transaction) => transaction.merchant_clean !== merchant)
+      );
+      setReassignSelections((prev) => {
+        const next = { ...prev };
+        delete next[merchant];
+        return next;
+      });
       await Promise.all([
         selectedCategory ? loadCategoryMerchants(selectedCategory.category_id) : Promise.resolve(),
         selectedCategory
@@ -520,6 +544,59 @@ const App: React.FC = () => {
       setCategoryTransactionsError((err as Error).message);
     } finally {
       setDeletingTransactionId(null);
+    }
+  };
+
+  const toggleTransactionSelection = (transactionId: number, selected: boolean) => {
+    setSelectedTransactionIds((prev) => {
+      const next = new Set(prev);
+      if (selected) {
+        next.add(transactionId);
+      } else {
+        next.delete(transactionId);
+      }
+      return Array.from(next);
+    });
+  };
+
+  const handleSelectAllTransactions = (selected: boolean) => {
+    if (!categoryTransactions.length) {
+      setSelectedTransactionIds([]);
+      return;
+    }
+    if (selected) {
+      setSelectedTransactionIds(categoryTransactions.map((tx) => tx.id));
+    } else {
+      setSelectedTransactionIds([]);
+    }
+  };
+
+  const clearTransactionSelection = () => {
+    setSelectedTransactionIds([]);
+    setBulkCategoryId("");
+    setBulkError(null);
+  };
+
+  const handleBulkCategoryUpdate = async () => {
+    if (!selectedCategory) return;
+    if (!bulkCategoryId || !selectedTransactionIds.length) {
+      setBulkError("Seleziona almeno una transazione e una categoria.");
+      return;
+    }
+    setBulkUpdating(true);
+    setBulkError(null);
+    try {
+      await bulkUpdateTransactionCategory(API_BASE_URL, selectedTransactionIds, bulkCategoryId);
+      clearTransactionSelection();
+      await Promise.all([
+        loadCategoryTransactions(selectedCategory.category_id),
+        loadCategoryMerchants(selectedCategory.category_id),
+        refreshSummaryData(),
+      ]);
+    } catch (err) {
+      setBulkError((err as Error).message);
+    } finally {
+      setBulkUpdating(false);
     }
   };
 
@@ -633,25 +710,6 @@ const App: React.FC = () => {
   }, [handleSummaryLoad]);
 
   useEffect(() => {
-    const loadCategories = async () => {
-      setCategoryListError(null);
-      try {
-        const response = await fetch(`${API_BASE_URL}/categories`);
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({ detail: "Errore" }));
-          throw new Error(payload.detail || "Impossibile caricare le categorie");
-        }
-        const payload = (await response.json()) as CategoryInfo[];
-        setCategories(payload);
-      } catch (err) {
-        setCategoryListError((err as Error).message);
-      }
-    };
-
-    void loadCategories();
-  }, []);
-
-  useEffect(() => {
     void loadTagDirectory();
   }, [loadTagDirectory]);
 
@@ -660,6 +718,18 @@ const App: React.FC = () => {
       detailRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [selectedCategory]);
+
+  useEffect(() => {
+    setSelectedTransactionIds((prev) =>
+      prev.filter((txId) => categoryTransactions.some((tx) => tx.id === txId))
+    );
+  }, [categoryTransactions]);
+
+  useEffect(() => {
+    setSelectedTransactionIds([]);
+    setBulkCategoryId("");
+    setBulkError(null);
+  }, [selectedCategory?.category_id]);
 
   const monthName = useMemo(
     () =>
@@ -715,6 +785,13 @@ const App: React.FC = () => {
     () => categoryBreakdownRows.reduce((sum, row) => sum + Math.abs(row.amount_sum), 0),
     [categoryBreakdownRows]
   );
+  const selectedTransactionSet = useMemo(
+    () => new Set(selectedTransactionIds),
+    [selectedTransactionIds]
+  );
+  const allTransactionsSelected =
+    categoryTransactions.length > 0 &&
+    selectedTransactionIds.length === categoryTransactions.length;
 
   const savingsBreakdown = useMemo(() => {
     const base = totalSavings || 0;
@@ -1225,11 +1302,15 @@ const App: React.FC = () => {
         </section>
 
         <section id="section-behavior-insights">
-          <BehaviorInsightsPanel apiBaseUrl={API_BASE_URL} />
+          <BehaviorInsightsPanel
+            apiBaseUrl={API_BASE_URL}
+            year={summaryYear}
+            month={summaryMonth}
+          />
         </section>
 
         <section id="section-insight-dashboard">
-          <InsightDashboard apiBaseUrl={API_BASE_URL} />
+          <InsightDashboard apiBaseUrl={API_BASE_URL} year={summaryYear} month={summaryMonth} />
         </section>
 
         <section className="card tag-insights" id="section-tags">
@@ -1488,6 +1569,25 @@ const App: React.FC = () => {
           </form>
         </section>
 
+        <section id="section-category-manager" className="card category-manager-card">
+          <header>
+            <div>
+              <p className="section-label">Categorie</p>
+              <div className="title-with-info">
+                <h3>Gestione categorie</h3>
+                <InfoIcon label="Crea, rinomina o elimina le categorie disponibili." />
+              </div>
+            </div>
+          </header>
+          <CategoryManager
+            apiBaseUrl={API_BASE_URL}
+            categories={categories}
+            errorMessage={categoryListError}
+            onRefreshCategories={refreshCategories}
+            onError={setCategoryListError}
+          />
+        </section>
+
         <section id="section-transactions" className="card drilldown-card" ref={detailRef}>
           <header>
             <div>
@@ -1580,9 +1680,67 @@ const App: React.FC = () => {
               {categoryTransactionsLoading ? (
                 <p>Caricamento transazioni...</p>
               ) : categoryTransactions.length ? (
-                <table>
-                  <thead>
+                <>
+                  {selectedCategory && (
+                    <div className="bulk-category-panel">
+                      <div className="bulk-summary">
+                        <span>
+                          {selectedTransactionIds.length}{" "}
+                          {selectedTransactionIds.length === 1
+                            ? "transazione selezionata"
+                            : "transazioni selezionate"}
+                        </span>
+                        {categoryTransactions.length > 0 && (
+                          <button
+                            type="button"
+                            className="ghost-button"
+                            onClick={() => handleSelectAllTransactions(true)}
+                          >
+                            Seleziona tutte
+                          </button>
+                        )}
+                        {selectedTransactionIds.length > 0 && (
+                          <button type="button" className="ghost-button" onClick={clearTransactionSelection}>
+                            Azzera selezione
+                          </button>
+                        )}
+                      </div>
+                      <div className="bulk-controls">
+                        <select value={bulkCategoryId} onChange={(event) => setBulkCategoryId(event.target.value)}>
+                          <option value="">Sposta in...</option>
+                          {categories.map((categoryOption) => (
+                            <option key={categoryOption.id} value={categoryOption.id}>
+                              {categoryOption.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="primary-button"
+                          disabled={
+                            bulkUpdating ||
+                            !bulkCategoryId ||
+                            !selectedCategory ||
+                            !selectedTransactionIds.length
+                          }
+                          onClick={handleBulkCategoryUpdate}
+                        >
+                          {bulkUpdating ? "Aggiornamento..." : "Aggiorna categoria"}
+                        </button>
+                      </div>
+                      {bulkError && <div className="error">{bulkError}</div>}
+                    </div>
+                  )}
+                  <table>
+                    <thead>
                     <tr>
+                      <th>
+                        <input
+                          type="checkbox"
+                          checked={allTransactionsSelected}
+                          onChange={(event) => handleSelectAllTransactions(event.target.checked)}
+                        />
+                      </th>
                       <th>Data</th>
                       <th>Merchant</th>
                       <th>Importo</th>
@@ -1593,6 +1751,13 @@ const App: React.FC = () => {
                   <tbody>
                     {categoryTransactions.map((tx) => (
                       <tr key={tx.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedTransactionSet.has(tx.id)}
+                            onChange={(event) => toggleTransactionSelection(tx.id, event.target.checked)}
+                          />
+                        </td>
                         <td>{tx.date}</td>
                         <td>
                           <strong>{tx.merchant_clean}</strong>
@@ -1615,6 +1780,7 @@ const App: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+                </>
               ) : (
                 <p>Nessuna transazione per il mese selezionato.</p>
               )}

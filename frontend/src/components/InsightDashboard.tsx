@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { fetchBehaviorInsightsExtended } from "../api";
 import type { BehaviorInsightsExtended } from "../api";
 import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
+import { useMonthlyAIOverview } from "../hooks/useMonthlyAIOverview";
 
 type InsightDashboardProps = {
   apiBaseUrl: string;
+  year: number;
+  month: number;
 };
 
 type LocalRules = {
@@ -43,16 +46,17 @@ const readStoredRules = (year: number, month: number): LocalRules => {
   }
 };
 
-const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl }) => {
-  const now = useMemo(() => new Date(), []);
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, month }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<BehaviorInsightsExtended | null>(null);
-  const [localRules, setLocalRules] = useState<LocalRules>(() =>
-    readStoredRules(now.getFullYear(), now.getMonth() + 1)
-  );
+  const [localRules, setLocalRules] = useState<LocalRules>(() => readStoredRules(year, month));
+  const {
+    overview,
+    loading: overviewLoading,
+    error: overviewError,
+    loadOverview,
+  } = useMonthlyAIOverview(apiBaseUrl, year, month);
 
   useEffect(() => {
     setLocalRules(readStoredRules(year, month));
@@ -67,12 +71,33 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl }) => {
     }
   }, [localRules, year, month]);
 
+  useEffect(() => {
+    if (!overview) {
+      return;
+    }
+    setLocalRules((prev) => {
+      if (prev.reducePattern || prev.protectPattern || prev.experiment) {
+        return prev;
+      }
+      const focus = overview.recap.focus_next_month || [];
+      if (!focus.length) {
+        return prev;
+      }
+      return {
+        reducePattern: focus[0] ?? "",
+        protectPattern: focus[1] ?? "",
+        experiment: focus[2] ?? "",
+      };
+    });
+  }, [overview]);
+
   const currentMonthLabel = useMemo(
     () => `${MONTH_LABELS[month - 1] ?? month} ${year}`,
     [month, year]
   );
 
   const handleLoadDashboard = async () => {
+    void loadOverview();
     setLoading(true);
     setError(null);
     try {
@@ -117,34 +142,21 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl }) => {
           </p>
         </div>
         <div className="insight-controls">
-          <label>
-            Anno
-            <input
-              type="number"
-              min={2000}
-              max={2100}
-              value={year}
-              onChange={(event) => {
-                const nextYear = parseInt(event.target.value, 10);
-                setYear(Number.isNaN(nextYear) ? year : nextYear);
-              }}
-            />
-          </label>
-          <label>
-            Mese
-            <select value={month} onChange={(event) => setMonth(Number(event.target.value))}>
-              {MONTH_LABELS.map((label, index) => (
-                <option key={label} value={index + 1}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" onClick={() => void handleLoadDashboard()} disabled={loading}>
-            {loading ? "Sto caricando la dashboard..." : "Carica dashboard"}
+          <p className="behavior-period">
+            Periodo: <strong>{currentMonthLabel}</strong>
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleLoadDashboard()}
+            disabled={loading || overviewLoading}
+          >
+            {loading ? "Sto caricando la dashboard..." : "Genera insight"}
           </button>
         </div>
       </header>
+      {overviewLoading && (
+        <p className="insight-loading-hint">Sto generando insight e recap...</p>
+      )}
 
       {error && <div className="error">{error}</div>}
 
@@ -372,36 +384,111 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl }) => {
             <header>
               <h3>Insight AI</h3>
             </header>
-            <div className="insight-ai-grid">
-              <article>
-                <h4>Sintesi del mese</h4>
-                <p>{data.insights.summary || "Nessuna sintesi disponibile."}</p>
-              </article>
-              <article>
-                <h4>Pattern che emergono</h4>
-                {data.insights.patterns.length ? (
-                  <ul>
-                    {data.insights.patterns.map((pattern, index) => (
-                      <li key={`${pattern}-${index}`}>{pattern}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>Nessun pattern rilevato.</p>
+            {overviewError && <div className="error">{overviewError}</div>}
+            {overview ? (
+              <div className="insight-ai-grid">
+                <article>
+                  <h4>Sintesi del mese</h4>
+                  <p>{overview.insight.summary_short || "Nessuna sintesi disponibile."}</p>
+                </article>
+                <article>
+                  <h4>Pattern che emergono</h4>
+                  {overview.insight.patterns.length ? (
+                    <ul>
+                      {overview.insight.patterns.map((pattern, index) => (
+                        <li key={`${pattern}-${index}`}>{pattern}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Nessun pattern rilevato.</p>
+                  )}
+                </article>
+                <article>
+                  <h4>3 micro-azioni</h4>
+                  {overview.insight.micro_actions.length ? (
+                    <ol>
+                      {overview.insight.micro_actions.map((suggestion, index) => (
+                        <li key={`${suggestion}-${index}`}>{suggestion}</li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p>Nessuna azione suggerita.</p>
+                  )}
+                </article>
+              </div>
+            ) : (
+              !overviewLoading && <p>Premi &quot;Genera insight&quot; per creare gli insight AI.</p>
+            )}
+          </section>
+
+          <section className="insight-section insight-recap">
+            <header className="insight-recap-header">
+              <div>
+                <h3>Recap AI del mese</h3>
+                <p className="insight-subtitle">
+                  Genera una sintesi narrativa per {currentMonthLabel}.
+                </p>
+              </div>
+            </header>
+            {overview && (
+              <p className="insight-subtitle">
+                Recap generato da un unico prompt con focus comportamentale.
+              </p>
+            )}
+            {overviewLoading && <p>Sto generando il recap...</p>}
+            {overviewError && <div className="error">{overviewError}</div>}
+            {overview ? (
+              <div className="insight-ai-grid insight-recap-grid">
+                <article>
+                  <h4>{overview.recap.title || "Titolo del recap"}</h4>
+                  <p>{overview.recap.summary || "La sintesi verrà mostrata qui."}</p>
+                </article>
+                <article>
+                  <h4>Cose che stanno funzionando</h4>
+                  {overview.recap.wins.length ? (
+                    <ul>
+                      {overview.recap.wins.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Nessun elemento.</p>
+                  )}
+                </article>
+                <article>
+                  <h4>Cose da tenere d&apos;occhio</h4>
+                  {overview.recap.watchouts.length ? (
+                    <ul>
+                      {overview.recap.watchouts.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Nessun elemento.</p>
+                  )}
+                </article>
+                <article>
+                  <h4>3 focus per il prossimo mese</h4>
+                  {overview.recap.focus_next_month.length ? (
+                    <ol>
+                      {overview.recap.focus_next_month.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p>Nessun elemento.</p>
+                  )}
+                </article>
+                {overview.recap.recap_markdown && (
+                  <article className="recap-markdown-card">
+                    <h4>Testo completo</h4>
+                    <pre>{overview.recap.recap_markdown}</pre>
+                  </article>
                 )}
-              </article>
-              <article>
-                <h4>3 micro-azioni</h4>
-                {data.insights.suggestions.length ? (
-                  <ol>
-                    {data.insights.suggestions.map((suggestion, index) => (
-                      <li key={`${suggestion}-${index}`}>{suggestion}</li>
-                    ))}
-                  </ol>
-                ) : (
-                  <p>Nessuna azione suggerita.</p>
-                )}
-              </article>
-            </div>
+              </div>
+            ) : (
+              !overviewLoading && <p>Premi &quot;Genera insight&quot; per creare il riepilogo.</p>
+            )}
           </section>
 
           <section className="insight-section">

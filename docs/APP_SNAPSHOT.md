@@ -10,7 +10,7 @@
 ## Funzionalità principali
 - **Ingestion & normalizzazione** (`src/ingestion.py`, `src/ingestion_paypal.py`, `/clean`): input da CSV/XLS/PayPal; output DataFrame normalizzato con colonne logiche (`date`, `merchant_raw`, `amount`, ecc.) pronto per cleaning/reporting.
 - **Pulizia merchant** (`src/merchant_cleaner.py`, `ai_merchant_mapper.py`): prende `merchant_raw`, rimuove prefissi/rumore, applica pattern e, se necessario, interpella l’AI per suggerire un nome leggibile; output `merchant_clean` e punteggio di leggibilità.
-- **Assegnazione categorie** (`src/category_assigner.py`, `ai_category_suggester.py`): usa override, storico e keyword; in fallback chiede all’AI di restituire un `category_id`; output `category_id` + label per ogni transazione.
+- **Assegnazione categorie** (`src/category_assigner.py`): usa override, storico, keyword e una knowledge base locale (`config/merchant_category_hints.json`); in ultimo prova un matching fuzzy con merchant simili; output `category_id` + label per ogni transazione senza ricorrere ad AI.
 - **Persistenza e tag** (`db.py` + API): salva transazioni pulite su SQLite, permette override dei merchant (`/merchants/reassign`), cancellazione transazioni (`DELETE /transactions/{id}`), creazione tag, associazione e rimozione (`/transactions/{id}/tags`).
 - **Dashboard React** (`frontend/src/App.tsx`): mostra riepilogo mensile (`/summary/monthly`), budget vs actual, trend, feed transazioni con tagging, card data quality e modulo upload; restituisce all’utente insight immediati e link a CSV/report.
 - **Insight AI** (`/behavior/monthly/insights`, `/behavior/insights-completi`, `/transactions/{id}/tag-suggestions`): produce summary narrativi, pattern e suggerimenti d’azione, oltre a suggerire tag contestuali per singole transazioni.
@@ -29,7 +29,7 @@
 - **Frontend**: SPA React/Vite (TypeScript) con componenti `App`, `BehaviorInsightsPanel` e `InsightDashboard`. Comunica esclusivamente via HTTP `fetch` verso l’API locale, conserva stato in RAM e note in `localStorage`.
 - **Backend**: FastAPI (`src/api.py`) che orchestra ingestion, cleaning, categorizzazione, reporting, analytics e gestione tag/merchant. Tutta la logica è in moduli `src/*.py`; `run_api.py` lancia Uvicorn.
 - **Database**: SQLite (`bank_cleaner.db`) con tabelle `transactions`, `categories`, `tags`, `transaction_tags`, `merchant_category_overrides`. Gli helper in `db.py` centralizzano inserimenti, deduplica e override.
-- **Servizi esterni**: opzionale OpenAI (chat completions) per pulire merchant (`ai_merchant_mapper`), assegnare categorie (`ai_category_suggester`), generare insight comportamentali (`ai_behavior_insights`) e suggerire tag (`ai_tag_suggester`). Richiede `OPENAI_KEY` e modelli configurati.
+- **Servizi esterni**: opzionale OpenAI (chat completions) per pulire merchant (`ai_merchant_mapper`), generare insight comportamentali (`ai_behavior_insights`/`ai_monthly_*`) e suggerire tag (`ai_tag_suggester`). Richiede `OPENAI_KEY` e modelli configurati.
 - **Artefatti**: CSV normalizzati e `report.html` salvati su disco (`output/`) e serviti via `/output/*`.
 
 ## Dati gestiti

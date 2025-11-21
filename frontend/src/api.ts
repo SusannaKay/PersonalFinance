@@ -65,6 +65,28 @@ export type BehaviorInsightsExtended = {
   insights: BehaviorInsightsCore;
 };
 
+export type MonthlyInsightBlock = {
+  summary_short: string;
+  patterns: string[];
+  micro_actions: string[];
+};
+
+export type MonthlyRecapBlock = {
+  title: string;
+  summary: string;
+  wins: string[];
+  watchouts: string[];
+  focus_next_month: string[];
+  recap_markdown: string;
+};
+
+export type MonthlyAIOverviewResponse = {
+  year: number;
+  month: number;
+  insight: MonthlyInsightBlock;
+  recap: MonthlyRecapBlock;
+};
+
 export async function fetchBehaviorInsights(
   baseUrl: string,
   year: number,
@@ -97,6 +119,22 @@ export async function fetchBehaviorInsightsExtended(
   return res.json();
 }
 
+export async function fetchMonthlyAIOverview(
+  baseUrl: string,
+  year: number,
+  month: number
+): Promise<MonthlyAIOverviewResponse> {
+  const params = new URLSearchParams({
+    year: String(year),
+    month: String(month),
+  });
+  const res = await fetch(`${baseUrl}/behavior/monthly/ai-overview?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch monthly AI overview: ${res.status}`);
+  }
+  return res.json();
+}
+
 export type TagSuggestion = {
   transaction_id: number;
   suggested_tags: string[];
@@ -114,6 +152,18 @@ export type CategoryMonthlyTrend = {
   points: CategoryMonthlyPoint[];
 };
 
+export type CategoryInfo = {
+  id: string;
+  label: string;
+};
+
+export type BulkCategoryUpdateResponse = {
+  transaction_ids: number[];
+  category_id: string;
+  category_label: string;
+  updated: number;
+};
+
 export async function fetchTagSuggestions(
   baseUrl: string,
   txId: number
@@ -121,6 +171,86 @@ export async function fetchTagSuggestions(
   const res = await fetch(`${baseUrl}/transactions/${txId}/tag-suggestions`);
   if (!res.ok) {
     throw new Error(`Failed to fetch tag suggestions: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchCategories(baseUrl: string): Promise<CategoryInfo[]> {
+  const res = await fetch(`${baseUrl}/categories`);
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    const detail = typeof payload.detail === "string" ? payload.detail : null;
+    throw new Error(detail || "Impossibile caricare le categorie");
+  }
+  return res.json();
+}
+
+export async function createCategory(baseUrl: string, label: string): Promise<CategoryInfo> {
+  const res = await fetch(`${baseUrl}/categories`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ label }),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    const detail = typeof payload.detail === "string" ? payload.detail : null;
+    throw new Error(detail || "Impossibile creare la categoria");
+  }
+  return res.json();
+}
+
+export async function updateCategory(
+  baseUrl: string,
+  categoryId: string,
+  label: string
+): Promise<CategoryInfo> {
+  const res = await fetch(`${baseUrl}/categories/${encodeURIComponent(categoryId)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ label }),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    const detail = typeof payload.detail === "string" ? payload.detail : null;
+    throw new Error(detail || "Impossibile aggiornare la categoria");
+  }
+  return res.json();
+}
+
+export async function deleteCategory(baseUrl: string, categoryId: string): Promise<void> {
+  const res = await fetch(`${baseUrl}/categories/${encodeURIComponent(categoryId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    const detail = typeof payload.detail === "string" ? payload.detail : null;
+    throw new Error(detail || "Impossibile eliminare la categoria");
+  }
+}
+
+export async function bulkUpdateTransactionCategory(
+  baseUrl: string,
+  transactionIds: number[],
+  categoryId: string
+): Promise<BulkCategoryUpdateResponse> {
+  const res = await fetch(`${baseUrl}/transactions/bulk-category`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      transaction_ids: transactionIds,
+      category_id: categoryId,
+    }),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    const detail = typeof payload.detail === "string" ? payload.detail : null;
+    throw new Error(detail || "Impossibile aggiornare le transazioni");
   }
   return res.json();
 }

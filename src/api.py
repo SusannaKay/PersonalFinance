@@ -13,31 +13,50 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from dotenv import load_dotenv
 
-from analytics import compute_behavior_features, compute_behavior_trend
+load_dotenv()
+
+from analytics import (
+    build_monthly_recap_input,
+    compute_behavior_features,
+    compute_behavior_trend,
+    compute_monthly_summary,
+)
 from db import (
     CATEGORIES,
     add_tag_to_transaction,
+    create_category,
+    delete_category as delete_category_entry,
     delete_transaction,
     get_category_monthly_trend,
     get_category_label,
     get_connection,
     get_transaction_by_id,
+    init_db,
+    reload_categories_from_db,
     remove_tag_from_transaction,
     save_transactions_from_df,
     set_merchant_category_override,
+    update_category_label,
+    update_transactions_category,
 )
 
 from .ai_behavior_insights import (
     generate_behavior_insights,
     generate_behavior_insights_with_trend,
 )
+from .ai_monthly_recap import generate_monthly_recap
+from .ai_monthly_overview import generate_monthly_overview
 from .amount_utils import normalize_amount_series
 from .ai_tag_suggester import suggest_tags_for_transaction
 from .category_assigner import assign_category_smart
 from .ingestion import load_and_normalize
 from .merchant_cleaner import clean_merchant, is_readable
 from .report import generate_report
+
+init_db()
+reload_categories_from_db()
 
 app = FastAPI(title="bank-cleaner API", version="0.1.0")
 
@@ -117,6 +136,35 @@ class BehaviorInsightsExtended(BaseModel):
     insights: Dict[str, Any]
 
 
+class MonthlyInsightBlock(BaseModel):
+    summary_short: str
+    patterns: List[str]
+    micro_actions: List[str]
+
+
+class MonthlyRecapBlock(BaseModel):
+    title: str
+    summary: str
+    wins: List[str]
+    watchouts: List[str]
+    focus_next_month: List[str]
+    recap_markdown: str
+
+
+class MonthlyAIOverviewResponse(BaseModel):
+    year: int
+    month: int
+    insight: MonthlyInsightBlock
+    recap: MonthlyRecapBlock
+
+
+class MonthlyRecapResponse(BaseModel):
+    year: int
+    month: int
+    recap_input: Dict[str, Any]
+    recap: Dict[str, Any]
+
+
 class TagInfo(BaseModel):
     name: str
     usage_count: int
@@ -160,6 +208,22 @@ class CategoryMonthlyTrend(BaseModel):
 class CategoryInfo(BaseModel):
     id: str
     label: str
+
+
+class CategoryMutationRequest(BaseModel):
+    label: str
+
+
+class BulkCategoryUpdateRequest(BaseModel):
+    transaction_ids: List[int]
+    category_id: str
+
+
+class BulkCategoryUpdateResponse(BaseModel):
+    transaction_ids: List[int]
+    category_id: str
+    category_label: str
+    updated: int
 
 
 class CategoryMerchantsResponse(BaseModel):
@@ -286,114 +350,31 @@ def get_monthly_summary(year: int, month: int) -> MonthlySummary:
         raise HTTPException(status_code=400, detail="month must be between 1 and 12")
 
     try:
-        start_date, end_date = _month_range(year, month)
+        _month_range(year, month)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     conn = get_connection()
-    top_merchants: List[TopMerchant] = []
     try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT date, amount FROM transactions WHERE date IS NOT NULL"
-        )
-        total_income = 0.0
-        total_expenses = 0.0
-        for row in cur.fetchall():
-            parsed_date = _parse_date(row[0])
-            if parsed_date and start_date <= parsed_date < end_date:
-                amount = float(row[1] or 0.0)
-                if amount > 0:
-                    total_income += amount
-                else:
-                    total_expenses += amount
-
-        cur.execute(
-            """
-            SELECT t.date, t.amount, t.category_id, c.label
-            FROM transactions AS t
-            JOIN categories AS c ON c.id = t.category_id
-            WHERE t.date IS NOT NULL
-            """
-        )
-        category_totals: dict[str, float] = {}
-        category_labels: dict[str, str] = {}
-        for row in cur.fetchall():
-            parsed_date = _parse_date(row[0])
-            if parsed_date and start_date <= parsed_date < end_date:
-                category_id = row[2]
-                category_totals[category_id] = category_totals.get(category_id, 0.0) + float(row[1] or 0.0)
-                category_labels[category_id] = row[3]
-        by_category = [
-            MonthlyCategorySummary(
-                category_id=cat_id,
-                label=category_labels.get(cat_id, cat_id),
-                amount_sum=amount,
-            )
-            for cat_id, amount in sorted(
-                category_totals.items(), key=lambda item: abs(item[1]), reverse=True
-            )
-        ]
-
-        cur.execute(
-            """
-            SELECT t.date, t.amount, tg.name
-            FROM transactions AS t
-            JOIN transaction_tags AS tt ON t.id = tt.transaction_id
-            JOIN tags AS tg ON tg.id = tt.tag_id
-            WHERE t.date IS NOT NULL
-            """
-        )
-        tag_totals: dict[str, float] = {}
-        for row in cur.fetchall():
-            parsed_date = _parse_date(row[0])
-            if parsed_date and start_date <= parsed_date < end_date:
-                tag = row[2]
-                tag_totals[tag] = tag_totals.get(tag, 0.0) + float(row[1] or 0.0)
-        net = total_income + total_expenses
-        by_tag = [
-            TagSummary(tag=tag, amount_sum=amount)
-            for tag, amount in sorted(tag_totals.items(), key=lambda item: abs(item[1]), reverse=True)
-        ]
-
-        cur.execute(
-            """
-            SELECT date, merchant_clean, amount
-            FROM transactions
-            WHERE amount < 0 AND date IS NOT NULL
-            """
-        )
-        merchant_totals: dict[str, tuple[float, int]] = {}
-        for row in cur.fetchall():
-            parsed_date = _parse_date(row[0])
-            if not parsed_date or not (start_date <= parsed_date < end_date):
-                continue
-            merchant = row[1] or ""
-            amount = float(row[2] or 0.0)
-            total, count = merchant_totals.get(merchant, (0.0, 0))
-            merchant_totals[merchant] = (total + amount, count + 1)
-        top_merchants = [
-            TopMerchant(
-                merchant_clean=merchant,
-                total_spent=totals[0],
-                transactions_count=totals[1],
-            )
-            for merchant, totals in sorted(
-                merchant_totals.items(), key=lambda item: abs(item[1][0]), reverse=True
-            )[:5]
-        ]
+        summary_data = compute_monthly_summary(conn, year, month)
     finally:
         conn.close()
 
     return MonthlySummary(
-        year=year,
-        month=month,
-        total_income=float(total_income),
-        total_expenses=float(total_expenses),
-        net=float(net),
-        by_category=by_category,
-        by_tag=by_tag,
-        top_merchants=top_merchants,
+        year=summary_data.get("year", year),
+        month=summary_data.get("month", month),
+        total_income=float(summary_data.get("total_income", 0.0)),
+        total_expenses=float(summary_data.get("total_expenses", 0.0)),
+        net=float(summary_data.get("net", 0.0)),
+        by_category=[
+            MonthlyCategorySummary(**item)
+            for item in summary_data.get("by_category", [])
+        ],
+        by_tag=[TagSummary(**item) for item in summary_data.get("by_tag", [])],
+        top_merchants=[
+            TopMerchant(**item)
+            for item in summary_data.get("top_merchants", [])
+        ],
     )
 
 
@@ -463,12 +444,90 @@ def get_behavior_insights_completi(year: int, month: int) -> BehaviorInsightsExt
     )
 
 
+@app.get("/behavior/monthly/ai-overview", response_model=MonthlyAIOverviewResponse)
+def get_monthly_ai_overview(year: int, month: int) -> MonthlyAIOverviewResponse:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        recap_input = build_monthly_recap_input(conn, year, month)
+    finally:
+        conn.close()
+
+    overview = generate_monthly_overview(recap_input)
+    return {
+        "year": year,
+        "month": month,
+        "insight": overview["insight"],
+        "recap": overview["recap"],
+    }
+
+
+@app.get("/behavior/monthly/recap", response_model=MonthlyRecapResponse)
+def get_monthly_recap(year: int, month: int) -> MonthlyRecapResponse:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        recap_input = build_monthly_recap_input(conn, year, month)
+    finally:
+        conn.close()
+
+    recap = generate_monthly_recap(recap_input)
+    return MonthlyRecapResponse(
+        year=year,
+        month=month,
+        recap_input=recap_input,
+        recap=recap,
+    )
+
+
 @app.get("/categories", response_model=List[CategoryInfo])
 def list_categories() -> List[CategoryInfo]:
     return [
         CategoryInfo(id=cat_id, label=label)
         for cat_id, label in sorted(CATEGORIES.items(), key=lambda item: item[1])
     ]
+
+
+@app.post("/categories", response_model=CategoryInfo)
+def create_category_api(request: CategoryMutationRequest) -> CategoryInfo:
+    try:
+        created = create_category(request.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    reload_categories_from_db()
+    return CategoryInfo(id=created["id"], label=created["label"])
+
+
+@app.put("/categories/{category_id}", response_model=CategoryInfo)
+def update_category_api(category_id: str, request: CategoryMutationRequest) -> CategoryInfo:
+    try:
+        updated = update_category_label(category_id, request.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    reload_categories_from_db()
+    return CategoryInfo(id=updated["id"], label=updated["label"])
+
+
+@app.delete("/categories/{category_id}")
+def delete_category_api(category_id: str) -> dict[str, object]:
+    try:
+        delete_category_entry(category_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    reload_categories_from_db()
+    return {"category_id": category_id, "deleted": True}
 
 
 @app.get("/tags", response_model=List[TagInfo])
@@ -713,6 +772,27 @@ def remove_transaction_tag(transaction_id: int, tag: str = Query(..., descriptio
     normalized_tag = _normalize_tag(tag)
     remove_tag_from_transaction(transaction_id, normalized_tag)
     return TransactionTagsResponse(transaction_id=transaction_id, tags=_get_transaction_tags(transaction_id))
+
+
+@app.post("/transactions/bulk-category", response_model=BulkCategoryUpdateResponse)
+def bulk_update_transaction_category(request: BulkCategoryUpdateRequest) -> BulkCategoryUpdateResponse:
+    if not request.transaction_ids:
+        raise HTTPException(status_code=400, detail="transaction_ids is required")
+    normalized_category = _normalize_category_id(request.category_id)
+    try:
+        updated = update_transactions_category(
+            request.transaction_ids,
+            normalized_category,
+            persist_rule=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BulkCategoryUpdateResponse(
+        transaction_ids=request.transaction_ids,
+        category_id=normalized_category,
+        category_label=get_category_label(normalized_category),
+        updated=updated,
+    )
 
 @app.post("/clean", response_model=CleanResponse)
 async def clean_statements(files: List[UploadFile] = File(...)) -> CleanResponse:
