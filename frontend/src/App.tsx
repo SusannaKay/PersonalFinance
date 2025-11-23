@@ -1,11 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import BehaviorInsightsPanel from "./components/BehaviorInsightsPanel";
-import InsightDashboard from "./components/InsightDashboard";
-import CategoryTrendChart from "./components/CategoryTrendChart";
-import CategoryManager from "./components/CategoryManager";
-import { bulkUpdateTransactionCategory, fetchCategories, fetchTagSuggestions } from "./api";
-import type { CategoryInfo, TagSuggestion } from "./api";
+import InfoIcon from "./components/InfoIcon";
+import DashboardHeader from "./components/dashboard/DashboardHeader";
+import HeroMonthlySummaryCard from "./components/dashboard/HeroMonthlySummaryCard";
+import CategoriesOverview from "./components/dashboard/CategoriesOverview";
+import TopMerchantsCard from "./components/dashboard/TopMerchantsCard";
+import CategoryBreakdownsRow from "./components/dashboard/CategoryBreakdownsRow";
+import InsightsPanel from "./components/dashboard/InsightsPanel";
+import BottomPanel from "./components/dashboard/BottomPanel";
+import {
+  bulkUpdateTransactionCategory,
+  createCategory,
+  deleteCategory,
+  fetchCategories,
+  updateCategory,
+} from "./api";
+import type { CategoryInfo } from "./api";
+import { CategoriesSettingsPage } from "./components/settings/CategoriesSettingsPage";
 import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
 
 type CategorySummary = {
@@ -42,11 +53,6 @@ type MonthlyCategorySummary = {
 type TagSummary = {
   tag: string;
   amount_sum: number;
-};
-
-type TagInfo = {
-  name: string;
-  usage_count: number;
 };
 
 type TopMerchant = {
@@ -114,31 +120,17 @@ const resolveApiAssetUrl = (path: string) => {
   return `${API_BASE_URL}${path}`;
 };
 
-const NAV_ITEMS = [
-  "Dashboard",
-  "Trends",
-  "Accounts",
-  "Budget",
-  "Actuals",
-  "Transactions",
-  "Insight",
-  "Insight Dashboard",
-  "Settings",
-];
+const NAV_ITEMS = ["Dashboard", "Budget", "Transactions", "Insight", "Settings"];
 
 const SECTION_ANCHORS: Record<string, string> = {
   Dashboard: "section-dashboard",
-  Trends: "section-trends",
-  Accounts: "section-transactions",
   Budget: "section-budget",
-  Actuals: "section-actuals",
   Transactions: "section-transactions",
   Insight: "section-behavior-insights",
-  "Insight Dashboard": "section-insight-dashboard",
   Settings: "section-settings",
 };
 
-const CATEGORY_BUDGETS: Record<string, number> = {
+  const CATEGORY_BUDGETS: Record<string, number> = {
   housing: 1200,
   groceries: 480,
   health: 200,
@@ -153,6 +145,8 @@ const CATEGORY_BUDGETS: Record<string, number> = {
   work: 180,
   investments: 800,
 };
+
+const CATEGORY_BUDGETS_STORAGE_KEY = "personal-finance-category-budgets";
 
 const CATEGORY_COLORS: Record<string, string> = {
   housing: "#34d399",
@@ -175,33 +169,19 @@ const BASE_NET_WORTH = 240_000;
 
 const monthOptions = MONTH_LABELS;
 
-const InfoIcon: React.FC<{ label: string }> = ({ label }) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <span className="info-wrapper">
-      <button
-        type="button"
-        className="info-icon"
-        aria-label={label}
-        onClick={() => setOpen((prev) => !prev)}
-        onBlur={() => setOpen(false)}
-      >
-        i
-      </button>
-      <span className={`info-tooltip${open ? " visible" : ""}`}>{label}</span>
-    </span>
-  );
-};
-
 const buildBudgetRows = (
   entries: MonthlyCategorySummary[],
-  type: "income" | "expense"
+  type: "income" | "expense",
+  budgetOverrides: Record<string, number>
 ): BudgetRow[] => {
   const fallback = type === "income" ? 2_000 : 400;
   return entries
     .map((entry) => {
       const actual = Math.abs(entry.amount_sum);
-      const budget = CATEGORY_BUDGETS[entry.category_id] ?? fallback;
+      const budget =
+        budgetOverrides[entry.category_id] ??
+        CATEGORY_BUDGETS[entry.category_id] ??
+        fallback;
       const difference =
         type === "income" ? actual - budget : budget - actual;
       const completion = budget === 0 ? 0 : actual / budget;
@@ -232,6 +212,18 @@ const App: React.FC = () => {
   const [summaryData, setSummaryData] = useState<MonthlySummary | null>(null);
   const [categories, setCategories] = useState<CategoryInfo[]>([]);
   const [categoryListError, setCategoryListError] = useState<string | null>(null);
+  const [categoryBudgets, setCategoryBudgets] = useState<Record<string, number>>(() => {
+    if (typeof window === "undefined") {
+      return {};
+    }
+    try {
+      const stored = window.localStorage.getItem(CATEGORY_BUDGETS_STORAGE_KEY);
+      return stored ? (JSON.parse(stored) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [categoryListLoading, setCategoryListLoading] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<MonthlyCategorySummary | null>(
     null
   );
@@ -250,14 +242,6 @@ const App: React.FC = () => {
   const [deletingTransactionId, setDeletingTransactionId] = useState<number | null>(null);
   const [activeNav, setActiveNav] = useState("Dashboard");
   const [trendType, setTrendType] = useState<"income" | "expense">("expense");
-  const [tagDirectory, setTagDirectory] = useState<TagInfo[]>([]);
-  const [tagDirectoryError, setTagDirectoryError] = useState<string | null>(null);
-  const [tagDrafts, setTagDrafts] = useState<Record<number, string>>({});
-  const [tagMutations, setTagMutations] = useState<Record<number, boolean>>({});
-  const [tagActionError, setTagActionError] = useState<string | null>(null);
-  const [tagSuggestionsByTx, setTagSuggestionsByTx] = useState<Record<number, TagSuggestion>>({});
-  const [tagSuggestionLoading, setTagSuggestionLoading] = useState<Record<number, boolean>>({});
-  const [tagSuggestionErrors, setTagSuggestionErrors] = useState<Record<number, string | null>>({});
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<number[]>([]);
   const [bulkCategoryId, setBulkCategoryId] = useState("");
   const [bulkUpdating, setBulkUpdating] = useState(false);
@@ -345,33 +329,82 @@ const App: React.FC = () => {
     return summary;
   }, [fetchMonthlySummary]);
 
-  const loadTagDirectory = useCallback(async () => {
-    setTagDirectoryError(null);
-    try {
-      const response = await fetch(`${API_BASE_URL}/tags`);
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({ detail: "Errore" }));
-        throw new Error(payload.detail || "Impossibile caricare i tag");
-      }
-      const payload = (await response.json()) as TagInfo[];
-      setTagDirectory(payload);
-    } catch (err) {
-      setTagDirectoryError((err as Error).message);
-    }
-  }, []);
-
   const refreshCategories = useCallback(async () => {
+    setCategoryListLoading(true);
     try {
       const payload = await fetchCategories(API_BASE_URL);
       setCategories(payload);
       setCategoryListError(null);
+      return payload;
     } catch (err) {
       const message =
         (err as Error).message || "Impossibile caricare le categorie";
       setCategoryListError(message);
       throw err;
+    } finally {
+      setCategoryListLoading(false);
     }
-  }, [setCategoryListError, setCategories]);
+  }, [API_BASE_URL]);
+
+  const handleSetCategoryBudget = useCallback((categoryId: string, budget: number | null) => {
+    setCategoryBudgets((prev) => {
+      const next = { ...prev };
+      if (budget === null) {
+        delete next[categoryId];
+      } else {
+        next[categoryId] = budget;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCreateCategory = useCallback(
+    async (label: string) => {
+      setCategoryListError(null);
+      try {
+        await createCategory(API_BASE_URL, label);
+        await refreshCategories();
+      } catch (err) {
+        const message =
+          (err as Error).message || "Impossibile creare la categoria";
+        setCategoryListError(message);
+        throw err;
+      }
+    },
+    [API_BASE_URL, refreshCategories]
+  );
+
+  const handleUpdateCategory = useCallback(
+    async (categoryId: string, label: string) => {
+      setCategoryListError(null);
+      try {
+        await updateCategory(API_BASE_URL, categoryId, label);
+        await refreshCategories();
+      } catch (err) {
+        const message =
+          (err as Error).message || "Impossibile aggiornare la categoria";
+        setCategoryListError(message);
+        throw err;
+      }
+    },
+    [API_BASE_URL, refreshCategories]
+  );
+
+  const handleDeleteCategory = useCallback(
+    async (categoryId: string) => {
+      setCategoryListError(null);
+      try {
+        await deleteCategory(API_BASE_URL, categoryId);
+        await refreshCategories();
+      } catch (err) {
+        const message =
+          (err as Error).message || "Impossibile eliminare la categoria";
+        setCategoryListError(message);
+        throw err;
+      }
+    },
+    [API_BASE_URL, refreshCategories]
+  );
 
   const handleSummaryLoad = useCallback(async () => {
     setSummaryError(null);
@@ -461,12 +494,6 @@ const App: React.FC = () => {
     (category: MonthlyCategorySummary) => {
       setSelectedCategory(category);
       setShowMerchantRaw(false);
-      setTagActionError(null);
-      setTagDrafts({});
-      setTagMutations({});
-      setTagSuggestionsByTx({});
-      setTagSuggestionErrors({});
-      setTagSuggestionLoading({});
       void loadCategoryMerchants(category.category_id);
       void loadCategoryTransactions(category.category_id);
     },
@@ -600,118 +627,23 @@ const App: React.FC = () => {
     }
   };
 
-  const handleTagDraftChange = (transactionId: number, value: string) => {
-    setTagDrafts((prev) => ({ ...prev, [transactionId]: value }));
-  };
-
-  const mutateTagForTransaction = async (
-    transactionId: number,
-    action: "add" | "remove",
-    value: string
-  ): Promise<boolean> => {
-    if (!selectedCategory) return false;
-    const trimmed = value.trim();
-    if (!trimmed) return false;
-
-    setTagActionError(null);
-    setTagMutations((prev) => ({ ...prev, [transactionId]: true }));
-    try {
-      if (action === "add") {
-        const response = await fetch(`${API_BASE_URL}/transactions/${transactionId}/tags`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ tag: trimmed }),
-        });
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({ detail: "Errore" }));
-          throw new Error(payload.detail || "Impossibile aggiungere il tag");
-        }
-      } else {
-        const query = new URLSearchParams({ tag: trimmed });
-        const response = await fetch(
-          `${API_BASE_URL}/transactions/${transactionId}/tags?${query.toString()}`,
-          {
-            method: "DELETE",
-          }
-        );
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({ detail: "Errore" }));
-          throw new Error(payload.detail || "Impossibile rimuovere il tag");
-        }
-      }
-      setTagDrafts((prev) => ({ ...prev, [transactionId]: "" }));
-      await Promise.all([
-        loadCategoryTransactions(selectedCategory.category_id),
-        refreshSummaryData(),
-        loadTagDirectory(),
-      ]);
-      return true;
-    } catch (err) {
-      setTagActionError((err as Error).message);
-      return false;
-    } finally {
-      setTagMutations((prev) => ({ ...prev, [transactionId]: false }));
-    }
-  };
-
-  const handleAddTag = (transactionId: number) => {
-    const value = tagDrafts[transactionId] ?? "";
-    void mutateTagForTransaction(transactionId, "add", value);
-  };
-
-  const handleRemoveTag = (transactionId: number, tag: string) => {
-    void mutateTagForTransaction(transactionId, "remove", tag);
-  };
-
-  const handleFetchTagSuggestions = async (transactionId: number) => {
-    setTagSuggestionErrors((prev) => ({ ...prev, [transactionId]: null }));
-    setTagSuggestionLoading((prev) => ({ ...prev, [transactionId]: true }));
-    try {
-      const suggestion = await fetchTagSuggestions(API_BASE_URL, transactionId);
-      setTagSuggestionsByTx((prev) => ({ ...prev, [transactionId]: suggestion }));
-    } catch (err) {
-      setTagSuggestionErrors((prev) => ({
-        ...prev,
-        [transactionId]: (err as Error).message || "Impossibile suggerire i tag",
-      }));
-    } finally {
-      setTagSuggestionLoading((prev) => ({ ...prev, [transactionId]: false }));
-    }
-  };
-
-  const handleApplySuggestedTag = async (transactionId: number, tag: string) => {
-    if (tagMutations[transactionId]) return;
-    const trimmed = tag.trim();
-    if (!trimmed) return;
-    const targetTx = categoryTransactions.find((tx) => tx.id === transactionId);
-    if (!targetTx) return;
-    const existingTags = [...(targetTx.tags ?? [])];
-    if (existingTags.includes(trimmed)) return;
-
-    setCategoryTransactions((prev) =>
-      prev.map((tx) =>
-        tx.id === transactionId ? { ...tx, tags: [...existingTags, trimmed] } : tx
-      )
-    );
-    const success = await mutateTagForTransaction(transactionId, "add", trimmed);
-    if (!success) {
-      setCategoryTransactions((prev) =>
-        prev.map((tx) =>
-          tx.id === transactionId ? { ...tx, tags: existingTags } : tx
-        )
-      );
-    }
-  };
-
   useEffect(() => {
     void handleSummaryLoad();
   }, [handleSummaryLoad]);
 
   useEffect(() => {
-    void loadTagDirectory();
-  }, [loadTagDirectory]);
+    void refreshCategories();
+  }, [refreshCategories]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.localStorage.setItem(
+      CATEGORY_BUDGETS_STORAGE_KEY,
+      JSON.stringify(categoryBudgets)
+    );
+  }, [categoryBudgets]);
 
   useEffect(() => {
     if (selectedCategory && detailRef.current) {
@@ -742,14 +674,14 @@ const App: React.FC = () => {
   const incomeBudgetRows = useMemo(() => {
     if (!summaryData) return [] as BudgetRow[];
     const entries = summaryData.by_category.filter((item) => item.amount_sum > 0);
-    return buildBudgetRows(entries, "income");
-  }, [summaryData]);
+    return buildBudgetRows(entries, "income", categoryBudgets);
+  }, [summaryData, categoryBudgets]);
 
   const expenseBudgetRows = useMemo(() => {
     if (!summaryData) return [] as BudgetRow[];
     const entries = summaryData.by_category.filter((item) => item.amount_sum < 0);
-    return buildBudgetRows(entries, "expense");
-  }, [summaryData]);
+    return buildBudgetRows(entries, "expense", categoryBudgets);
+  }, [summaryData, categoryBudgets]);
 
   const totalIncome = summaryData?.total_income ?? 0;
   const totalExpenses = Math.abs(summaryData?.total_expenses ?? 0);
@@ -759,40 +691,52 @@ const App: React.FC = () => {
   const totalIncomeBudget = incomeBudgetRows.reduce((sum, row) => sum + row.budget, 0);
   const totalExpenseBudget = expenseBudgetRows.reduce((sum, row) => sum + row.budget, 0);
 
-  const summaryStats = summaryData
-    ? [
-        {
-          label: "Entrate totali",
-          value: formatCurrency(totalIncome),
-          helper: totalIncomeBudget ? `Budget ${formatCurrency(totalIncomeBudget)}` : undefined,
-        },
-        {
-          label: "Spese totali",
-          value: formatCurrency(totalExpenses),
-          helper: totalExpenseBudget ? `Budget ${formatCurrency(totalExpenseBudget)}` : undefined,
-        },
-        {
-          label: "Netto",
-          value: formatCurrency(netResult),
-          helper: netResult >= 0 ? "Surplus" : "Deficit",
-        },
-      ]
-    : [];
 
   const topMerchants = summaryData?.top_merchants ?? [];
+  const overviewMerchants = useMemo(
+    () =>
+      topMerchants.map((merchant) => ({
+        name: merchant.merchant_clean || "—",
+        total: formatCurrency(Math.abs(merchant.total_spent)),
+        transactions: merchant.transactions_count,
+      })),
+    [topMerchants]
+  );
   const categoryBreakdownRows = summaryData?.by_category ?? [];
-  const categoryVolume = useMemo(
-    () => categoryBreakdownRows.reduce((sum, row) => sum + Math.abs(row.amount_sum), 0),
+  const expenseCategoryVolume = useMemo(
+    () =>
+      categoryBreakdownRows.reduce(
+        (sum, row) => sum + (row.amount_sum < 0 ? Math.abs(row.amount_sum) : 0),
+        0
+      ),
     [categoryBreakdownRows]
+  );
+  const expenseCategoryHighlights = useMemo(
+    () =>
+      categoryBreakdownRows
+        .filter((row) => row.amount_sum < 0)
+        .map((row) => {
+          const actual = Math.abs(row.amount_sum);
+          const budgetRow = expenseBudgetRows.find(
+            (budget) => budget.category_id === row.category_id
+          );
+          return {
+            id: row.category_id,
+            name: row.label,
+            typeLabel: "Spese",
+            total: actual,
+            share: expenseCategoryVolume > 0 ? actual / expenseCategoryVolume : 0,
+            budget: budgetRow?.budget,
+          };
+        })
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 3),
+    [categoryBreakdownRows, expenseBudgetRows, expenseCategoryVolume]
   );
   const selectedTransactionSet = useMemo(
     () => new Set(selectedTransactionIds),
     [selectedTransactionIds]
   );
-  const allTransactionsSelected =
-    categoryTransactions.length > 0 &&
-    selectedTransactionIds.length === categoryTransactions.length;
-
   const savingsBreakdown = useMemo(() => {
     const base = totalSavings || 0;
     return [
@@ -817,7 +761,15 @@ const App: React.FC = () => {
     ];
   }, [totalSavings]);
 
-  const savingsBudgetTotal = savingsBreakdown.reduce((sum, item) => sum + item.budget, 0);
+  const savingsChartRows: BudgetRow[] = savingsBreakdown.map((item) => ({
+    category_id: item.label,
+    label: item.label,
+    actual: item.actual,
+    budget: item.budget,
+    difference: item.budget - item.actual,
+    completion: item.budget === 0 ? 0 : item.actual / item.budget,
+    type: "income",
+  }));
 
   const unallocatedAmount = summaryData?.by_category.find(
     (row) => row.category_id === "unknown"
@@ -856,78 +808,8 @@ const App: React.FC = () => {
     },
   ];
 
-  const donutCharts = [
-    {
-      title: "Income",
-      total: totalIncome,
-      rows: incomeBudgetRows,
-    },
-    {
-      title: "Expenses",
-      total: totalExpenses,
-      rows: expenseBudgetRows,
-    },
-    {
-      title: "Savings",
-      total: totalSavings,
-      rows: savingsBreakdown.map((item) => ({
-        category_id: item.label,
-        label: item.label,
-        actual: item.actual,
-        budget: item.budget,
-        difference: item.budget - item.actual,
-        completion: item.budget === 0 ? 0 : item.actual / item.budget,
-        type: "income" as const,
-      })),
-    },
-  ];
-
   const trendRows = trendType === "income" ? incomeBudgetRows : expenseBudgetRows;
   const trendTitle = trendType === "income" ? "Income focus" : "Expense focus";
-
-  const kpiCards = [
-    {
-      title: "Actual Income",
-      value: formatCurrency(totalIncome),
-      helper:
-        totalIncomeBudget > 0
-          ? `${formatPercentage(totalIncome / totalIncomeBudget)} del budget`
-          : "",
-      accent: "#22c55e",
-    },
-    {
-      title: "Actual Expenses",
-      value: formatCurrency(totalExpenses),
-      helper:
-        totalExpenseBudget > 0
-          ? `${formatPercentage(totalExpenses / totalExpenseBudget)} del budget`
-          : "",
-      accent: "#ef4444",
-    },
-    {
-      title: "Actual Savings",
-      value: formatCurrency(totalSavings),
-      helper:
-        savingsBudgetTotal > 0
-          ? `${formatPercentage(totalSavings / savingsBudgetTotal)} del target`
-          : "",
-      accent: "#3b82f6",
-    },
-    {
-      title: "Net Worth",
-      value: formatCurrency(BASE_NET_WORTH + (summaryData?.net ?? 0)),
-      helper: "Aggiornato con i dati mensili",
-      accent: "#8b5cf6",
-    },
-  ];
-
-  const handleBudgetRowClick = (categoryId: string) => {
-    if (!summaryData) return;
-    const target = summaryData.by_category.find((item) => item.category_id === categoryId);
-    if (target) {
-      handleCategorySelect(target);
-    }
-  };
 
   const chartLegendForRow = (row: BudgetRow) =>
     CATEGORY_COLORS[row.category_id] ?? "#cbd5f5";
@@ -935,7 +817,7 @@ const App: React.FC = () => {
   const donutStyle = (rows: BudgetRow[]) => {
     const total = rows.reduce((sum, row) => sum + row.actual, 0);
     if (total === 0) {
-      return "#e5e7eb";
+      return "#e2e8f0";
     }
     let start = 0;
     const segments: string[] = [];
@@ -948,9 +830,37 @@ const App: React.FC = () => {
       segments.push(`${chartLegendForRow(row)} ${from}deg ${to}deg`);
     });
     if (!segments.length) {
-      return "#e5e7eb";
+      return "#e2e8f0";
     }
     return `conic-gradient(${segments.join(", ")})`;
+  };
+
+  const breakdownItems = (rows: BudgetRow[]) =>
+    rows.slice(0, 5).map((row) => ({
+      label: row.label,
+      amount: formatCurrency(row.actual),
+      color: chartLegendForRow(row),
+    }));
+
+  const buildBreakdown = (title: string, total: number, rows: BudgetRow[]) => ({
+    title,
+    total: formatCurrency(total),
+    donutStyle: donutStyle(rows),
+    items: breakdownItems(rows),
+  });
+
+  const incomeBreakdown = buildBreakdown("Income", totalIncome, incomeBudgetRows);
+  const expenseBreakdown = buildBreakdown("Expenses", totalExpenses, expenseBudgetRows);
+  const savingsBreakdownData = buildBreakdown("Savings", totalSavings, savingsChartRows);
+
+  const totalNetWorth = BASE_NET_WORTH + (summaryData?.net ?? 0);
+
+  const handleBudgetRowClick = (categoryId: string) => {
+    if (!summaryData) return;
+    const target = summaryData.by_category.find((item) => item.category_id === categoryId);
+    if (target) {
+      handleCategorySelect(target);
+    }
   };
 
   const trendMax = trendRows.reduce((max, row) => Math.max(max, row.actual), 0);
@@ -998,897 +908,341 @@ const App: React.FC = () => {
       </header>
 
       <main className="dashboard">
-        <section id="section-dashboard" className="card welcome-card">
-          <div className="welcome-copy">
-            <p className="welcome-eyebrow">Dashboard</p>
-            <h1>Controlla budget e spese con una sola occhiata</h1>
-            <p>
-              Periodo selezionato: <strong>{monthName}</strong> {summaryYear}. Aggiorna i
-              dati per sincronizzare nuove transazioni pulite.
-            </p>
-          </div>
-          <form className="period-form" onSubmit={(e) => e.preventDefault()}>
-            <label>
-              Anno
-              <input
-                type="number"
-                value={summaryYear}
-                onChange={(event) => setSummaryYear(Number(event.target.value))}
-              />
-            </label>
-            <label>
-              Mese
-              <select
-                value={summaryMonth}
-                onChange={(event) => setSummaryMonth(Number(event.target.value))}
-              >
-                {monthOptions.map((label, index) => (
-                  <option key={label} value={index + 1}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={handleSummaryLoad} disabled={summaryLoading}>
-              {summaryLoading ? "Caricamento..." : "Carica riepilogo"}
-            </button>
-            {summaryError && <span className="form-error">{summaryError}</span>}
-          </form>
-        </section>
+        <DashboardHeader
+          selectedYear={summaryYear}
+          selectedMonth={summaryMonth}
+          monthLabel={monthName}
+          monthOptions={monthOptions}
+          isLoading={summaryLoading}
+          error={summaryError}
+          onYearChange={(event) => setSummaryYear(Number(event.target.value))}
+          onMonthChange={(event) => setSummaryMonth(Number(event.target.value))}
+          onReload={() => void handleSummaryLoad()}
+        />
 
-        <section className="card summary-panel" id="section-summary">
-          <header>
-            <div>
-              <p className="section-label">Monthly summary</p>
-              <h2>Riepilogo {monthName}</h2>
-            </div>
-            <span className="summary-period">
-              {monthName} {summaryYear}
-            </span>
-          </header>
-          {summaryData ? (
-            <>
-              <div className="summary-stats">
-                {summaryStats.map((stat) => (
-                  <div key={stat.label} className="summary-stat">
-                    <p className="summary-stat-label">{stat.label}</p>
-                    <p className="summary-stat-value">{stat.value}</p>
-                    {stat.helper && <small>{stat.helper}</small>}
-                  </div>
-                ))}
-              </div>
-              <div className="summary-tables">
-                <div className="summary-table">
-                  <div className="summary-table-header">
-                    <h4>Category breakdown</h4>
-                    <small>{categoryBreakdownRows.length} categorie</small>
-                  </div>
-                  {categoryBreakdownRows.length ? (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Categoria</th>
-                          <th>Tipo</th>
-                          <th>Totale</th>
-                          <th>Quota</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {categoryBreakdownRows.map((row) => {
-                          const share = categoryVolume > 0 ? Math.abs(row.amount_sum) / categoryVolume : 0;
-                          const isIncome = row.amount_sum >= 0;
-                          return (
-                            <tr key={row.category_id}>
-                              <td>{row.label}</td>
-                              <td>
-                                <span className={`summary-type ${isIncome ? "income" : "expense"}`}>
-                                  {isIncome ? "Entrate" : "Spese"}
-                                </span>
-                              </td>
-                              <td>{formatCurrency(Math.abs(row.amount_sum))}</td>
-                              <td>{formatPercentage(share)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <p className="summary-empty">Nessuna categoria per il mese selezionato.</p>
-                  )}
-                </div>
-                {topMerchants.length > 0 && (
-                  <div className="summary-table">
-                    <div className="summary-table-header">
-                      <h4>Top merchants</h4>
-                      <small>{topMerchants.length} merchant</small>
-                    </div>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Merchant</th>
-                          <th>Totale</th>
-                          <th>Transazioni</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {topMerchants.map((merchant, index) => (
-                          <tr key={merchant.merchant_clean || `merchant-${index}`}>
-                            <td>{merchant.merchant_clean || "—"}</td>
-                            <td>{formatCurrency(Math.abs(merchant.total_spent))}</td>
-                            <td>{merchant.transactions_count}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <p className="summary-empty">Carica un riepilogo per mostrare le metriche mensili.</p>
-          )}
-        </section>
-
-        <section className="kpi-grid">
-          {kpiCards.map((card) => (
-            <article key={card.title} className="card kpi-card">
-              <div className="kpi-indicator" style={{ backgroundColor: card.accent }} />
-              <div className="kpi-header">
-                <p className="kpi-label">{card.title}</p>
-                {card.helper && <InfoIcon label={card.helper} />}
-              </div>
-              <p className="kpi-value">{card.value}</p>
-            </article>
-          ))}
-        </section>
-
-        <section id="section-budget" className="budget-grid">
-          <article className="card budget-table">
-            <header>
-              <div>
-                <p className="section-label">Budget</p>
-                <h2>Entrate</h2>
-              </div>
-              <span>{incomeBudgetRows.length} categorie</span>
-            </header>
-            {summaryData ? (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Categoria</th>
-                    <th>Budget</th>
-                    <th>Actual</th>
-                    <th>Difference</th>
-                    <th className="with-info">
-                      Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {incomeBudgetRows.map((row) => (
-                    <tr
-                      key={row.category_id}
-                      className={
-                        selectedCategory?.category_id === row.category_id ? "selected" : ""
-                      }
-                      onClick={() => handleBudgetRowClick(row.category_id)}
-                    >
-                      <td>{row.label}</td>
-                      <td>{formatCurrency(row.budget)}</td>
-                      <td>{formatCurrency(row.actual)}</td>
-                      <td className={row.difference < 0 ? "negative" : "positive"}>
-                        {formatCurrency(row.difference)}
-                      </td>
-                      <td>
-                        <div className="progress">
-                          <div
-                            className="progress-value income"
-                            style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
-                          />
-                        </div>
-                        {formatPercentage(row.completion)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p>Carica un riepilogo per vedere i dati.</p>
-            )}
-          </article>
-
-          <article className="card budget-table">
-            <header>
-              <div>
-                <p className="section-label">Budget</p>
-                <h2>Spese</h2>
-              </div>
-              <span>{expenseBudgetRows.length} categorie</span>
-            </header>
-            {summaryData ? (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Categoria</th>
-                    <th>Budget</th>
-                    <th>Actual</th>
-                    <th>Difference</th>
-                    <th className="with-info">
-                      Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {expenseBudgetRows.map((row) => (
-                    <tr
-                      key={row.category_id}
-                      className={
-                        selectedCategory?.category_id === row.category_id ? "selected" : ""
-                      }
-                      onClick={() => handleBudgetRowClick(row.category_id)}
-                    >
-                      <td>{row.label}</td>
-                      <td>{formatCurrency(row.budget)}</td>
-                      <td>{formatCurrency(row.actual)}</td>
-                      <td className={row.difference < 0 ? "negative" : "positive"}>
-                        {formatCurrency(row.difference)}
-                      </td>
-                      <td>
-                        <div className="progress">
-                          <div
-                            className="progress-value expense"
-                            style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
-                          />
-                        </div>
-                        {formatPercentage(row.completion)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p>Carica un riepilogo per vedere i dati.</p>
-            )}
-          </article>
-        </section>
-
-        <section id="section-actuals" className="chart-grid">
-          {donutCharts.map((chart) => (
-            <article key={chart.title} className="card donut-card">
-              <header>
-                <p className="section-label">Category breakdown</p>
-                <h3>{chart.title}</h3>
-              </header>
-              {chart.rows.length ? (
-                <div className="donut-layout">
-                  <div className="donut" style={{ background: donutStyle(chart.rows) }}>
-                    <div className="donut-inner">
-                      <p>{formatCurrency(chart.total)}</p>
-                      <span>Totale</span>
-                    </div>
-                  </div>
-                  <ul>
-                    {chart.rows.slice(0, 5).map((row) => (
-                      <li key={row.category_id}>
-                        <span
-                          className="legend-dot"
-                          style={{ backgroundColor: chartLegendForRow(row) }}
-                        />
-                        <div>
-                          <p>{row.label}</p>
-                          <small>{formatCurrency(row.actual)}</small>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <p>Nessun dato disponibile.</p>
-              )}
-            </article>
-          ))}
-        </section>
-
-        <section className="highlight-grid">
-          {highlightCards.map((item) => (
-            <article key={item.label} className="card highlight-card">
-              <div className="highlight-header">
-                <p className="highlight-label">{item.label}</p>
-                {item.helper && <InfoIcon label={item.helper} />}
-              </div>
-              <p className="highlight-value">{item.value}</p>
-            </article>
-          ))}
-        </section>
-
-        <section id="section-behavior-insights">
-          <BehaviorInsightsPanel
-            apiBaseUrl={API_BASE_URL}
-            year={summaryYear}
-            month={summaryMonth}
-          />
-        </section>
-
-        <section id="section-insight-dashboard">
-          <InsightDashboard apiBaseUrl={API_BASE_URL} year={summaryYear} month={summaryMonth} />
-        </section>
-
-        <section className="card tag-insights" id="section-tags">
-          <header>
-            <div>
-              <p className="section-label">Tag insights</p>
-              <div className="title-with-info">
-                <h3>Emozioni & eventi</h3>
-                <InfoIcon label="Applica tag alle transazioni per trovare pattern personali" />
-              </div>
-            </div>
-          </header>
-          {summaryData && summaryData.by_tag.length ? (
-            <ul className="tag-stats">
-              {summaryData.by_tag.slice(0, 6).map((row) => (
-                <li key={row.tag}>
-                  <span>{row.tag}</span>
-                  <small>{formatCurrency(Math.abs(row.amount_sum))}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Nessun tag applicato nel periodo selezionato.</p>
-          )}
-          <div className="tag-library">
-            <div className="title-with-info">
-              <h4>Libreria tag</h4>
-              <InfoIcon label="Tag disponibili per assegnare emozioni, eventi o contesti" />
-            </div>
-            {tagDirectoryError && <div className="error">{tagDirectoryError}</div>}
-            {tagDirectory.length ? (
-              <div className="tag-chips library">
-                {tagDirectory.map((tag) => (
-                  <span key={tag.name} className="tag-chip inert">
-                    {tag.name}
-                    <small>{tag.usage_count}</small>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p>Nessun tag salvato, aggiungine uno dalle transazioni.</p>
-            )}
-          </div>
-        </section>
-
-        <section id="section-trends" className="trend-transactions">
-          <article className="card trend-panel">
-            <header>
-              <div>
-                <p className="section-label">Trends</p>
-                <h3>{trendTitle}</h3>
-              </div>
-              <div className="trend-toggle">
-                <button
-                  type="button"
-                  className={trendType === "income" ? "active" : ""}
-                  onClick={() => setTrendType("income")}
-                >
-                  Income
-                </button>
-                <button
-                  type="button"
-                  className={trendType === "expense" ? "active" : ""}
-                  onClick={() => setTrendType("expense")}
-                >
-                  Expenses
-                </button>
-              </div>
-            </header>
-            {trendRows.length ? (
-              <ul className="trend-list">
-                {trendRows.slice(0, 6).map((row) => (
-                  <li key={row.category_id}>
-                    <div className="trend-row">
-                      <span>{row.label}</span>
-                      <span>{formatCurrency(row.actual)}</span>
-                    </div>
-                    <div className="trend-bar">
-                      <div
-                        className="trend-value"
-                        style={{
-                          width: `${trendMax ? (row.actual / trendMax) * 100 : 0}%`,
-                          backgroundColor: chartLegendForRow(row),
-                        }}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>Nessun trend per il tipo selezionato.</p>
-            )}
-          </article>
-
-          <article className="card transactions-card">
-            <header>
-              <div>
-                <p className="section-label">Transactions</p>
-                <div className="title-with-info">
-                  <h3>Feed categoria</h3>
-                  <InfoIcon label={transactionsHelperMessage} />
-                </div>
-              </div>
-              <label className="toggle">
-                <input
-                  type="checkbox"
-                  checked={showMerchantRaw}
-                  onChange={(event) => setShowMerchantRaw(event.target.checked)}
-                />
-                Mostra merchant raw
-              </label>
-            </header>
-            {categoryTransactionsError && <div className="error">{categoryTransactionsError}</div>}
-            {tagActionError && <div className="error">{tagActionError}</div>}
-            {categoryTransactionsLoading ? (
-              <p>Caricamento transazioni...</p>
-            ) : categoryTransactions.length ? (
-              <ul className="transaction-feed">
-                {categoryTransactions.slice(0, 6).map((tx) => {
-                  const txTags = tx.tags ?? [];
-                  const suggestion = tagSuggestionsByTx[tx.id];
-                  const suggestionError = tagSuggestionErrors[tx.id];
-                  const suggestionLoading = tagSuggestionLoading[tx.id];
-                  return (
-                    <li key={tx.id}>
-                      <div className="transaction-head">
-                        <div>
-                          <p className="merchant-name">{tx.merchant_clean}</p>
-                          {showMerchantRaw && <small>{tx.merchant_raw}</small>}
-                          <small>{tx.date}</small>
-                        </div>
-                        <div className="transaction-amount">
-                          <span>{formatCurrency(tx.amount)}</span>
-                          <button type="button" onClick={() => handleDeleteTransaction(tx.id)}>
-                            {deletingTransactionId === tx.id ? "..." : "Elimina"}
-                          </button>
-                        </div>
-                      </div>
-                      <div className="tag-row">
-                        <div className="tag-chips">
-                          {txTags.length ? (
-                            txTags.map((tag) => (
-                              <button
-                                type="button"
-                                className="tag-chip"
-                                key={`${tx.id}-${tag}`}
-                                onClick={() => handleRemoveTag(tx.id, tag)}
-                              >
-                                {tag} ×
-                              </button>
-                            ))
-                          ) : (
-                            <span className="no-tags">Nessun tag</span>
-                          )}
-                        </div>
-                        <div className="tag-input-row">
-                          <input
-                            type="text"
-                            value={tagDrafts[tx.id] ?? ""}
-                            onChange={(event) => handleTagDraftChange(tx.id, event.target.value)}
-                            placeholder="Aggiungi tag"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddTag(tx.id)}
-                            disabled={
-                              tagMutations[tx.id] ||
-                              ((tagDrafts[tx.id]?.trim().length ?? 0) === 0)
-                            }
-                          >
-                            {tagMutations[tx.id] ? "..." : "Tagga"}
-                          </button>
-                        </div>
-                        <div className="tag-suggestion-actions">
-                          <button
-                            type="button"
-                            onClick={() => handleFetchTagSuggestions(tx.id)}
-                            disabled={Boolean(suggestionLoading)}
-                          >
-                            {suggestionLoading ? "..." : "Suggerisci tag AI"}
-                          </button>
-                          {suggestionError && (
-                            <small className="tag-suggestion-error">{suggestionError}</small>
-                          )}
-                        </div>
-                        {suggestion && (
-                          <div className="tag-suggestion-panel">
-                            <small className="tag-suggestion-reason">{suggestion.reason}</small>
-                            {suggestion.suggested_tags.length ? (
-                              <div className="tag-chips">
-                                {suggestion.suggested_tags.map((suggestedTag) => {
-                                  const applied = txTags.includes(suggestedTag);
-                                  return (
-                                    <button
-                                      type="button"
-                                      key={`${tx.id}-suggestion-${suggestedTag}`}
-                                      className={`tag-chip suggestion${applied ? " applied" : ""}`}
-                                      onClick={() => handleApplySuggestedTag(tx.id, suggestedTag)}
-                                      disabled={applied || Boolean(tagMutations[tx.id])}
-                                    >
-                                      {suggestedTag}
-                                      {applied && <span>✓</span>}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <small className="tag-suggestion-empty">
-                                Nessun tag suggerito, riprova più tardi.
-                              </small>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p>Inizia selezionando una categoria o importa dati.</p>
-            )}
-          </article>
-        </section>
-
-        <section id="section-settings" className="card data-actions">
-          <div>
-            <p className="section-label">Ingestion</p>
-            <h3>Carica estratti e pulizia</h3>
-            <p>
-              Trascina i CSV/XLS di banca per pulire i merchant e popolare il dashboard. Il processo
-              dura meno di un minuto.
-            </p>
-          </div>
-          <form onSubmit={handleSubmit} className="upload-form">
-            <label className="upload-input">
-              <span>Seleziona file</span>
-              <input type="file" multiple accept=".csv,.xls,.xlsx" onChange={handleFileChange} />
-            </label>
-            {files.length > 0 && (
-              <ul>
-                {files.map((file) => (
-                  <li key={file.name}>{file.name}</li>
-                ))}
-              </ul>
-            )}
-            <button type="submit" disabled={loading}>
-              {loading ? "Elaborazione..." : "Pulisci estratti"}
-            </button>
-            {error && <p className="form-error">{error}</p>}
-            {!error && data && !loading && (
-              <p className="form-success">
-                Pulizia completata: {data.total_transactions} transazioni elaborate (
-                {formatPercentage(data.readable_ratio)} leggibili).
-              </p>
-            )}
-          </form>
-        </section>
-
-        <section id="section-category-manager" className="card category-manager-card">
-          <header>
-            <div>
-              <p className="section-label">Categorie</p>
-              <div className="title-with-info">
-                <h3>Gestione categorie</h3>
-                <InfoIcon label="Crea, rinomina o elimina le categorie disponibili." />
-              </div>
-            </div>
-          </header>
-          <CategoryManager
-            apiBaseUrl={API_BASE_URL}
-            categories={categories}
-            errorMessage={categoryListError}
-            onRefreshCategories={refreshCategories}
-            onError={setCategoryListError}
-          />
-        </section>
-
-        <section id="section-transactions" className="card drilldown-card" ref={detailRef}>
-          <header>
-            <div>
-              <p className="section-label">Dettaglio categoria</p>
-              <div className="title-with-info">
-                <h3>
-                  {selectedCategory ? `Focus: ${selectedCategory.label}` : "Seleziona una categoria"}
-                </h3>
-                <InfoIcon label="Gestisci merchant, tag e transazioni della categoria selezionata." />
-              </div>
-            </div>
-          </header>
-          {selectedCategory && (
-            <CategoryTrendChart
-              apiBaseUrl={API_BASE_URL}
-              categoryId={selectedCategory.category_id}
+        {activeNav === "Settings" ? (
+          <section id="section-settings">
+            <CategoriesSettingsPage
+              categories={categories}
+              loading={categoryListLoading}
+              error={categoryListError}
+              onCreateCategory={handleCreateCategory}
+              onUpdateCategory={handleUpdateCategory}
+              onDeleteCategory={handleDeleteCategory}
+              onLoadCategories={refreshCategories}
+              categoryBudgets={categoryBudgets}
+              onSetCategoryBudget={handleSetCategoryBudget}
             />
-          )}
-          {categoryMerchantsError && <div className="error">{categoryMerchantsError}</div>}
-          {reassignError && <div className="error">{reassignError}</div>}
-          {categoryListError && <div className="error">{categoryListError}</div>}
-          <div className="drilldown-grid">
-            <div>
-              {categoryMerchantsLoading ? (
-                <p>Caricamento merchant...</p>
-              ) : categoryMerchants.length ? (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Merchant</th>
-                      {showMerchantRaw && <th>Merchant raw</th>}
-                      <th>Totale</th>
-                      <th>Transazioni</th>
-                      <th>Riassegna</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {categoryMerchants.map((merchant) => (
-                      <tr key={merchant.merchant_clean}>
-                        <td>{merchant.merchant_clean || "—"}</td>
-                        {showMerchantRaw && (
-                          <td>
-                            {merchant.merchant_raw_samples.length
-                              ? merchant.merchant_raw_samples.join(", ")
-                              : "—"}
-                          </td>
-                        )}
-                        <td>{formatCurrency(Math.abs(merchant.amount_sum))}</td>
-                        <td>{merchant.transactions_count}</td>
-                        <td>
-                          <div className="merchant-actions">
-                            <select
-                              value={reassignSelections[merchant.merchant_clean] ?? ""}
-                              onChange={(event) =>
-                                handleReassignSelectionChange(
-                                  merchant.merchant_clean,
-                                  event.target.value
-                                )
-                              }
-                              disabled={reassigningMerchant === merchant.merchant_clean}
-                            >
-                              <option value="">Sposta in...</option>
-                              {categories.map((categoryOption) => (
-                                <option key={categoryOption.id} value={categoryOption.id}>
-                                  {categoryOption.label}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={
-                                !reassignSelections[merchant.merchant_clean] ||
-                                reassigningMerchant === merchant.merchant_clean
-                              }
-                              onClick={() => handleReassign(merchant.merchant_clean)}
-                            >
-                              Salva
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <p>Seleziona una categoria per vedere i merchant principali.</p>
-              )}
-            </div>
-            <div>
-              {categoryTransactionsLoading ? (
-                <p>Caricamento transazioni...</p>
-              ) : categoryTransactions.length ? (
-                <>
-                  {selectedCategory && (
-                    <div className="bulk-category-panel">
-                      <div className="bulk-summary">
-                        <span>
-                          {selectedTransactionIds.length}{" "}
-                          {selectedTransactionIds.length === 1
-                            ? "transazione selezionata"
-                            : "transazioni selezionate"}
-                        </span>
-                        {categoryTransactions.length > 0 && (
-                          <button
-                            type="button"
-                            className="ghost-button"
-                            onClick={() => handleSelectAllTransactions(true)}
-                          >
-                            Seleziona tutte
-                          </button>
-                        )}
-                        {selectedTransactionIds.length > 0 && (
-                          <button type="button" className="ghost-button" onClick={clearTransactionSelection}>
-                            Azzera selezione
-                          </button>
-                        )}
-                      </div>
-                      <div className="bulk-controls">
-                        <select value={bulkCategoryId} onChange={(event) => setBulkCategoryId(event.target.value)}>
-                          <option value="">Sposta in...</option>
-                          {categories.map((categoryOption) => (
-                            <option key={categoryOption.id} value={categoryOption.id}>
-                              {categoryOption.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="primary-button"
-                          disabled={
-                            bulkUpdating ||
-                            !bulkCategoryId ||
-                            !selectedCategory ||
-                            !selectedTransactionIds.length
-                          }
-                          onClick={handleBulkCategoryUpdate}
-                        >
-                          {bulkUpdating ? "Aggiornamento..." : "Aggiorna categoria"}
-                        </button>
-                      </div>
-                      {bulkError && <div className="error">{bulkError}</div>}
-                    </div>
-                  )}
-                  <table>
-                    <thead>
-                    <tr>
-                      <th>
-                        <input
-                          type="checkbox"
-                          checked={allTransactionsSelected}
-                          onChange={(event) => handleSelectAllTransactions(event.target.checked)}
-                        />
-                      </th>
-                      <th>Data</th>
-                      <th>Merchant</th>
-                      <th>Importo</th>
-                      <th>Tag</th>
-                      <th>Azione</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {categoryTransactions.map((tx) => (
-                      <tr key={tx.id}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={selectedTransactionSet.has(tx.id)}
-                            onChange={(event) => toggleTransactionSelection(tx.id, event.target.checked)}
-                          />
-                        </td>
-                        <td>{tx.date}</td>
-                        <td>
-                          <strong>{tx.merchant_clean}</strong>
-                          {showMerchantRaw && <div>{tx.merchant_raw}</div>}
-                        </td>
-                        <td>{formatCurrency(tx.amount)}</td>
-                        <td>
-                          {(tx.tags ?? []).length ? (
-                            <span>{(tx.tags ?? []).join(", ")}</span>
-                          ) : (
-                            <span className="no-tags">—</span>
-                          )}
-                        </td>
-                        <td>
-                          <button type="button" onClick={() => handleDeleteTransaction(tx.id)}>
-                            {deletingTransactionId === tx.id ? "Eliminazione..." : "Elimina"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </>
-              ) : (
-                <p>Nessuna transazione per il mese selezionato.</p>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {data && (
-          <section className="card data-quality">
-            <header>
-              <div>
-                <p className="section-label">Data quality</p>
-                <h3>Risultato pulizia</h3>
-              </div>
-              <div className="metrics small">
-                <div>
-                  <span className="metric-label">Transazioni totali</span>
-                  <span className="metric-value">{data.total_transactions}</span>
-                </div>
-                <div>
-                  <span className="metric-label">Merchant leggibili</span>
-                  <span className="metric-value">{data.readable_merchants}</span>
-                </div>
-                <div>
-                  <span className="metric-label">Readability</span>
-                  <span className="metric-value">{formatPercentage(data.readable_ratio)}</span>
-                </div>
-              </div>
-            </header>
-            <div className="quality-grid">
-              <div>
-                <h4>Sample (Before / After)</h4>
-                {data.sample.length ? (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Merchant Raw</th>
-                        <th>Merchant Clean</th>
-                        <th>Amount</th>
-                        <th>Category</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.sample.map((row, idx) => (
-                        <tr key={`${row.merchant_clean}-${idx}`}>
-                          <td>{row.date ?? "—"}</td>
-                          <td>{row.merchant_raw ?? "—"}</td>
-                          <td>{row.merchant_clean ?? "—"}</td>
-                          <td>{row.amount ?? "—"}</td>
-                          <td>{row.category ?? "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p>Nessun sample disponibile.</p>
-                )}
-              </div>
-              <div>
-                <h4>Category breakdown</h4>
-                {data.category_summary.length ? (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Category</th>
-                        <th>Count</th>
-                        <th>Totale</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.category_summary.map((row) => (
-                        <tr key={row.category}>
-                          <td>{row.category}</td>
-                          <td>{row.count}</td>
-                          <td>{row.amount_sum.toFixed(2)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p>Nessuna categoria trovata.</p>
-                )}
-                <div className="links">
-                  {data.report_url && (
-                    <a
-                      className="link-button"
-                      href={resolveApiAssetUrl(data.report_url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Apri report HTML
-                    </a>
-                  )}
-                  {data.csv_url && (
-                    <a
-                      className="link-button"
-                      href={resolveApiAssetUrl(data.csv_url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Scarica CSV pulito
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
           </section>
+        ) : (
+          <>
+            <section id="section-dashboard" className="dashboard-columns">
+              <div className="dashboard-column dashboard-column--primary">
+                {summaryData ? (
+                  <>
+                    <HeroMonthlySummaryCard
+                      periodLabel={`${monthName} ${summaryYear}`}
+                      totalIncome={totalIncome}
+                      incomeBudget={totalIncomeBudget}
+                      totalExpenses={totalExpenses}
+                      expenseBudget={totalExpenseBudget}
+                      netAmount={netResult}
+                      totalNetWorth={totalNetWorth}
+                      onAnalyzeMonth={() => handleNavClick("Insight")}
+                      onViewTransactions={() => handleNavClick("Transactions")}
+                    />
+                    <CategoriesOverview
+                      categories={expenseCategoryHighlights}
+                      onViewAllCategories={() => handleNavClick("Budget")}
+                    />
+                    <TopMerchantsCard
+                      merchants={overviewMerchants}
+                      onOpenTransactions={() => handleNavClick("Transactions")}
+                    />
+                  </>
+                ) : (
+                  <p className="summary-empty">Carica un riepilogo per mostrare le metriche mensili.</p>
+                )}
+
+                <section id="section-budget" className="budget-grid">
+                  <article className="card budget-table">
+                    <header>
+                      <div>
+                        <p className="section-label">Budget</p>
+                        <h2>Entrate</h2>
+                      </div>
+                      <span>{incomeBudgetRows.length} categorie</span>
+                    </header>
+                    {summaryData ? (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Categoria</th>
+                            <th>Budget</th>
+                            <th>Actual</th>
+                            <th>Difference</th>
+                            <th className="with-info">
+                              Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {incomeBudgetRows.map((row) => (
+                            <tr
+                              key={row.category_id}
+                              className={
+                                selectedCategory?.category_id === row.category_id ? "selected" : ""
+                              }
+                              onClick={() => handleBudgetRowClick(row.category_id)}
+                            >
+                              <td>{row.label}</td>
+                              <td>{formatCurrency(row.budget)}</td>
+                              <td>{formatCurrency(row.actual)}</td>
+                              <td className={row.difference < 0 ? "negative" : "positive"}>
+                                {formatCurrency(row.difference)}
+                              </td>
+                              <td>
+                                <div className="progress">
+                                  <div
+                                    className="progress-value income"
+                                    style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
+                                  />
+                                </div>
+                                {formatPercentage(row.completion)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p>Carica un riepilogo per vedere i dati.</p>
+                    )}
+                  </article>
+
+                  <article className="card budget-table">
+                    <header>
+                      <div>
+                        <p className="section-label">Budget</p>
+                        <h2>Spese</h2>
+                      </div>
+                      <span>{expenseBudgetRows.length} categorie</span>
+                    </header>
+                    {summaryData ? (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Categoria</th>
+                            <th>Budget</th>
+                            <th>Actual</th>
+                            <th>Difference</th>
+                            <th className="with-info">
+                              Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {expenseBudgetRows.map((row) => (
+                            <tr
+                              key={row.category_id}
+                              className={
+                                selectedCategory?.category_id === row.category_id ? "selected" : ""
+                              }
+                              onClick={() => handleBudgetRowClick(row.category_id)}
+                            >
+                              <td>{row.label}</td>
+                              <td>{formatCurrency(row.budget)}</td>
+                              <td>{formatCurrency(row.actual)}</td>
+                              <td className={row.difference < 0 ? "negative" : "positive"}>
+                                {formatCurrency(row.difference)}
+                              </td>
+                              <td>
+                                <div className="progress">
+                                  <div
+                                    className="progress-value expense"
+                                    style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
+                                  />
+                                </div>
+                                {formatPercentage(row.completion)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p>Carica un riepilogo per vedere i dati.</p>
+                    )}
+                  </article>
+                </section>
+
+                <CategoryBreakdownsRow
+                  incomeBreakdown={incomeBreakdown}
+                  expenseBreakdown={expenseBreakdown}
+                  savingsBreakdown={savingsBreakdownData}
+                />
+              </div>
+
+              <section id="section-behavior-insights">
+                <InsightsPanel
+                  highlightCards={highlightCards}
+                  apiBaseUrl={API_BASE_URL}
+                  year={summaryYear}
+                  month={summaryMonth}
+                />
+              </section>
+            </section>
+
+            <section id="section-transactions">
+              <BottomPanel
+                apiBaseUrl={API_BASE_URL}
+                trendTitle={trendTitle}
+                trendRows={trendRows}
+                trendType={trendType}
+                setTrendType={setTrendType}
+                trendMax={trendMax}
+                chartLegendForRow={chartLegendForRow}
+                transactionsHelperMessage={transactionsHelperMessage}
+                showMerchantRaw={showMerchantRaw}
+                setShowMerchantRaw={setShowMerchantRaw}
+                categoryTransactionsError={categoryTransactionsError}
+                categoryTransactionsLoading={categoryTransactionsLoading}
+                categoryTransactions={categoryTransactions}
+                handleDeleteTransaction={handleDeleteTransaction}
+                selectedTransactionIds={selectedTransactionIds}
+                selectedTransactionSet={selectedTransactionSet}
+                handleSelectAllTransactions={handleSelectAllTransactions}
+                toggleTransactionSelection={toggleTransactionSelection}
+                clearTransactionSelection={clearTransactionSelection}
+                bulkCategoryId={bulkCategoryId}
+                setBulkCategoryId={setBulkCategoryId}
+                bulkUpdating={bulkUpdating}
+                bulkError={bulkError}
+                handleBulkCategoryUpdate={handleBulkCategoryUpdate}
+                categories={categories}
+                detailRef={detailRef}
+                selectedCategory={selectedCategory}
+                categoryMerchants={categoryMerchants}
+                categoryMerchantsLoading={categoryMerchantsLoading}
+                categoryMerchantsError={categoryMerchantsError}
+                reassignSelections={reassignSelections}
+                reassignError={reassignError}
+                reassigningMerchant={reassigningMerchant}
+                handleReassignSelectionChange={handleReassignSelectionChange}
+                handleReassign={handleReassign}
+                deletingTransactionId={deletingTransactionId}
+                handleFileChange={handleFileChange}
+                handleSubmit={handleSubmit}
+                files={files}
+                loading={loading}
+                error={error}
+                data={data}
+                onQuickActionsOpenFeed={() => handleNavClick("Transactions")}
+                onNavigateToSettings={() => setActiveNav("Settings")}
+              />
+            </section>
+
+            {data && (
+              <section className="card data-quality">
+                <header>
+                  <div>
+                    <p className="section-label">Data quality</p>
+                    <h3>Risultato pulizia</h3>
+                  </div>
+                  <div className="metrics small">
+                    <div>
+                      <span className="metric-label">Transazioni totali</span>
+                      <span className="metric-value">{data.total_transactions}</span>
+                    </div>
+                    <div>
+                      <span className="metric-label">Merchant leggibili</span>
+                      <span className="metric-value">{data.readable_merchants}</span>
+                    </div>
+                    <div>
+                      <span className="metric-label">Readability</span>
+                      <span className="metric-value">{formatPercentage(data.readable_ratio)}</span>
+                    </div>
+                  </div>
+                </header>
+                <div className="quality-grid">
+                  <div>
+                    <h4>Sample (Before / After)</h4>
+                    {data.sample.length ? (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Merchant Raw</th>
+                            <th>Merchant Clean</th>
+                            <th>Amount</th>
+                            <th>Category</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.sample.map((row, idx) => (
+                            <tr key={`${row.merchant_clean}-${idx}`}>
+                              <td>{row.date ?? "—"}</td>
+                              <td>{row.merchant_raw ?? "—"}</td>
+                              <td>{row.merchant_clean ?? "—"}</td>
+                              <td>{row.amount ?? "—"}</td>
+                              <td>{row.category ?? "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p>Nessun sample disponibile.</p>
+                    )}
+                  </div>
+                  <div>
+                    <h4>Category breakdown</h4>
+                    {data.category_summary.length ? (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Category</th>
+                            <th>Count</th>
+                            <th>Totale</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.category_summary.map((row) => (
+                            <tr key={row.category}>
+                              <td>{row.category}</td>
+                              <td>{row.count}</td>
+                              <td>{row.amount_sum.toFixed(2)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p>Nessuna categoria trovata.</p>
+                    )}
+                    <div className="links">
+                      {data.report_url && (
+                        <a
+                          className="link-button"
+                          href={resolveApiAssetUrl(data.report_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Apri report HTML
+                        </a>
+                      )}
+                      {data.csv_url && (
+                        <a
+                          className="link-button"
+                          href={resolveApiAssetUrl(data.csv_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Scarica CSV pulito
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+          </>
         )}
       </main>
     </div>

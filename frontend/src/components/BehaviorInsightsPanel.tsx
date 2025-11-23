@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import type { BehaviorInsightsResponse } from "../api";
 import { fetchBehaviorInsights } from "../api";
 import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
+import { derivePatternTitle, derivePatternDescription } from "../utils/insightHelpers";
 
 type BehaviorInsightsPanelProps = {
   apiBaseUrl: string;
@@ -99,37 +100,51 @@ const BehaviorInsightsPanel: React.FC<BehaviorInsightsPanelProps> = ({
             ))}
           </div>
 
-          <div className="behavior-insights-grid">
-            <article className="behavior-card">
-              <h3>Sintesi del mese</h3>
-              <p>{data.insights.summary || "Nessuna sintesi disponibile."}</p>
+          <div className="insight-feed">
+            <article className="insight-feed-item">
+              <span className="insight-icon" aria-hidden>
+                📌
+              </span>
+              <div>
+                <p className="insight-feed-title">
+                  {data.features.net >= 0 ? "Saldo netto positivo" : "Saldo netto negativo"} (
+                  {formatCurrency(Math.abs(data.features.net))})
+                </p>
+                <p className="insight-feed-text">
+                  {data.insights.summary || "Nessuna sintesi disponibile."}
+                </p>
+              </div>
             </article>
-
-            <article className="behavior-card">
-              <h3>Pattern che emergono</h3>
-              {data.insights.patterns.length ? (
-                <ul>
-                  {data.insights.patterns.map((pattern, index) => (
-                    <li key={`${pattern}-${index}`}>{pattern}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p>Nessun pattern rilevato.</p>
-              )}
-            </article>
-
-            <article className="behavior-card">
-              <h3>3 cose che puoi fare il prossimo mese</h3>
-              {data.insights.suggestions.length ? (
-                <ol>
-                  {data.insights.suggestions.map((suggestion, index) => (
-                    <li key={`${suggestion}-${index}`}>{suggestion}</li>
-                  ))}
-                </ol>
-              ) : (
-                <p>Nessuna azione suggerita.</p>
-              )}
-            </article>
+            {data.insights.patterns.map((pattern, index) => (
+              <article key={`${pattern}-${index}`} className="insight-feed-item">
+                <span className="insight-icon" aria-hidden>
+                  ⚠️
+                </span>
+                <div>
+                  <p className="insight-feed-title">
+                    {derivePatternTitle(pattern, index)}
+                  </p>
+                  <p className="insight-feed-text">
+                    {derivePatternDescription(pattern)}
+                  </p>
+                </div>
+              </article>
+            ))}
+            {data.insights.suggestions.length > 0 && (
+              <article className="insight-feed-item">
+                <span className="insight-icon" aria-hidden>
+                  ✅
+                </span>
+                <div>
+                  <p className="insight-feed-title">3 cose da provare il prossimo mese</p>
+                  <ul className="insight-suggestions">
+                    {data.insights.suggestions.slice(0, 3).map((suggestion, index) => (
+                      <li key={`${suggestion}-${index}`}>{suggestion}</li>
+                    ))}
+                  </ul>
+                </div>
+              </article>
+            )}
           </div>
         </div>
       )}

@@ -155,6 +155,9 @@ export type CategoryMonthlyTrend = {
 export type CategoryInfo = {
   id: string;
   label: string;
+  type?: "income" | "expense" | "saving" | string;
+  transactions_count?: number;
+  usage_count?: number;
 };
 
 export type BulkCategoryUpdateResponse = {
