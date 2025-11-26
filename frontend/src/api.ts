@@ -80,11 +80,17 @@ export type MonthlyRecapBlock = {
   recap_markdown: string;
 };
 
+export type MonthlyChecklistBlock = {
+  micro_actions_done: boolean[];
+  focus_done: boolean[];
+};
+
 export type MonthlyAIOverviewResponse = {
   year: number;
   month: number;
   insight: MonthlyInsightBlock;
   recap: MonthlyRecapBlock;
+  checklist: MonthlyChecklistBlock;
 };
 
 export async function fetchBehaviorInsights(
@@ -122,15 +128,41 @@ export async function fetchBehaviorInsightsExtended(
 export async function fetchMonthlyAIOverview(
   baseUrl: string,
   year: number,
-  month: number
+  month: number,
+  forceRefresh: boolean
 ): Promise<MonthlyAIOverviewResponse> {
   const params = new URLSearchParams({
     year: String(year),
     month: String(month),
+    force_refresh: String(forceRefresh),
   });
   const res = await fetch(`${baseUrl}/behavior/monthly/ai-overview?${params.toString()}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch monthly AI overview: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function updateMonthlyChecklist(
+  baseUrl: string,
+  year: number,
+  month: number,
+  checklist: MonthlyChecklistBlock
+): Promise<MonthlyChecklistBlock> {
+  const params = new URLSearchParams({
+    year: String(year),
+    month: String(month),
+  });
+  const res = await fetch(
+    `${baseUrl}/behavior/monthly/ai-overview/checklist?${params.toString()}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(checklist),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to update checklist: ${res.status}`);
   }
   return res.json();
 }

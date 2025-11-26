@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import re
 from datetime import datetime
@@ -117,6 +118,18 @@ def init_db() -> None:
                 source TEXT NOT NULL DEFAULT 'user',
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY(category_id) REFERENCES categories(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS monthly_ai_overview (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL,
+                insight TEXT NOT NULL,
+                recap TEXT NOT NULL,
+                checklist TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(year, month)
             );
             """
         )
@@ -764,6 +777,59 @@ def get_category_monthly_trend(
             for month in range(1, 13)
         ],
     }
+
+
+def get_monthly_ai_overview(conn, year: int, month: int) -> Optional[Dict[str, Any]]:
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT insight, recap, checklist
+        FROM monthly_ai_overview
+        WHERE year = ? AND month = ?
+        """,
+        (year, month),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    try:
+        return {
+            "insight": json.loads(row["insight"]),
+            "recap": json.loads(row["recap"]),
+            "checklist": json.loads(row["checklist"]),
+        }
+    except Exception:
+        return None
+
+
+def upsert_monthly_ai_overview(
+    conn,
+    year: int,
+    month: int,
+    insight: Dict[str, Any],
+    recap: Dict[str, Any],
+    checklist: Dict[str, Any],
+) -> None:
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO monthly_ai_overview (year, month, insight, recap, checklist, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT(year, month) DO UPDATE SET
+            insight = excluded.insight,
+            recap = excluded.recap,
+            checklist = excluded.checklist,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            year,
+            month,
+            json.dumps(insight),
+            json.dumps(recap),
+            json.dumps(checklist),
+        ),
+    )
+    conn.commit()
 
 
 def set_merchant_category_override(merchant_clean: str, category_id: str) -> int:

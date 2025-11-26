@@ -8,6 +8,7 @@ import TopMerchantsCard from "./components/dashboard/TopMerchantsCard";
 import CategoryBreakdownsRow from "./components/dashboard/CategoryBreakdownsRow";
 import InsightsPanel from "./components/dashboard/InsightsPanel";
 import BottomPanel from "./components/dashboard/BottomPanel";
+import QuickActionsPanel from "./components/dashboard/QuickActionsPanel";
 import {
   bulkUpdateTransactionCategory,
   createCategory,
@@ -203,6 +204,7 @@ const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CleanResponse | null>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
 
   const now = new Date();
   const [summaryYear, setSummaryYear] = useState(now.getFullYear());
@@ -247,6 +249,7 @@ const App: React.FC = () => {
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
+  const [allTransactionsMode, setAllTransactionsMode] = useState(false);
 
   const scrollToSection = (navItem: string) => {
     const targetId = SECTION_ANCHORS[navItem];
@@ -268,6 +271,15 @@ const App: React.FC = () => {
       setFiles(Array.from(event.target.files));
       event.target.value = "";
     }
+  };
+
+  const handleOpenUploadDialog = () => {
+    setShowUploadModal(true);
+  };
+
+  const handleCloseUploadDialog = () => {
+    setShowUploadModal(false);
+    setFiles([]);
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -475,6 +487,7 @@ const App: React.FC = () => {
 
   const loadCategoryTransactions = useCallback(
     async (categoryId: string) => {
+      setAllTransactionsMode(false);
       setCategoryTransactionsError(null);
       setCategoryTransactions([]);
       setCategoryTransactionsLoading(true);
@@ -489,6 +502,31 @@ const App: React.FC = () => {
     },
     [fetchCategoryTransactionsData]
   );
+
+  const loadAllMonthlyTransactions = useCallback(async () => {
+    setSelectedCategory(null);
+    setAllTransactionsMode(true);
+    setShowMerchantRaw(false);
+    setCategoryTransactionsError(null);
+    setCategoryTransactions([]);
+    setCategoryTransactionsLoading(true);
+    try {
+      if (!summaryData) {
+        throw new Error("Nessun riepilogo disponibile per le transazioni del mese.");
+      }
+      const categoriesToFetch = summaryData.by_category.map((item) => item.category_id);
+      const results = await Promise.all(
+        categoriesToFetch.map((categoryId) => fetchCategoryTransactionsData(categoryId))
+      );
+      const combined = results.flatMap((res) => res.transactions);
+      combined.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      setCategoryTransactions(combined);
+    } catch (err) {
+      setCategoryTransactionsError((err as Error).message);
+    } finally {
+      setCategoryTransactionsLoading(false);
+    }
+  }, [fetchCategoryTransactionsData, summaryData]);
 
   const handleCategorySelect = useCallback(
     (category: MonthlyCategorySummary) => {
@@ -865,9 +903,16 @@ const App: React.FC = () => {
 
   const trendMax = trendRows.reduce((max, row) => Math.max(max, row.actual), 0);
 
-  const transactionsHelperMessage = selectedCategory
+  const transactionsHelperMessage = allTransactionsMode
+    ? `Mostrate ${categoryTransactions.length} transazioni del mese`
+    : selectedCategory
     ? `Mostrati ${categoryTransactions.length} movimenti in ${selectedCategory.label}`
     : "Seleziona una categoria dalle tabelle budget";
+
+  const handleViewAllTransactions = async () => {
+    await loadAllMonthlyTransactions();
+    handleNavClick("Transactions");
+  };
 
   return (
     <div className="app-shell">
@@ -907,11 +952,67 @@ const App: React.FC = () => {
         </div>
       </header>
 
+      {showUploadModal && (
+        <div
+          className="modal-overlay"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.4)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 20,
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              width: "min(700px, 90vw)",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              background: "#fff",
+              padding: "20px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "12px",
+              }}
+            >
+              <h3 style={{ margin: 0 }}>Carica estratti</h3>
+              <button type="button" className="ghost-button" onClick={handleCloseUploadDialog}>
+                Chiudi
+              </button>
+            </div>
+            <QuickActionsPanel
+              handleFileChange={handleFileChange}
+              handleSubmit={handleSubmit}
+              files={files}
+              loading={loading}
+              error={error}
+              data={
+                data
+                  ? {
+                      total_transactions: data.total_transactions,
+                      readable_ratio: data.readable_ratio,
+                    }
+                  : null
+              }
+              onOpenTransactionsFeed={() => handleNavClick("Transactions")}
+              onNavigateToSettings={() => setActiveNav("Settings")}
+            />
+          </div>
+        </div>
+      )}
+
       <main className="dashboard">
         <DashboardHeader
           selectedYear={summaryYear}
           selectedMonth={summaryMonth}
-          monthLabel={monthName}
           monthOptions={monthOptions}
           isLoading={summaryLoading}
           error={summaryError}
@@ -936,7 +1037,17 @@ const App: React.FC = () => {
           </section>
         ) : (
           <>
-            <section id="section-dashboard" className="dashboard-columns">
+            <section className="highlight-row">
+              {highlightCards.map((card) => (
+                <article key={card.label} className="card highlight-card">
+                  <p className="highlight-card__label">{card.label}</p>
+                  <p className="highlight-card__value">{card.value}</p>
+                  <p className="highlight-card__helper">{card.helper}</p>
+                </article>
+              ))}
+            </section>
+
+            <div className="dashboard-columns">
               <div className="dashboard-column dashboard-column--primary">
                 {summaryData ? (
                   <>
@@ -948,8 +1059,7 @@ const App: React.FC = () => {
                       expenseBudget={totalExpenseBudget}
                       netAmount={netResult}
                       totalNetWorth={totalNetWorth}
-                      onAnalyzeMonth={() => handleNavClick("Insight")}
-                      onViewTransactions={() => handleNavClick("Transactions")}
+                      onViewTransactions={handleViewAllTransactions}
                     />
                     <CategoriesOverview
                       categories={expenseCategoryHighlights}
@@ -1083,13 +1193,13 @@ const App: React.FC = () => {
 
               <section id="section-behavior-insights">
                 <InsightsPanel
-                  highlightCards={highlightCards}
                   apiBaseUrl={API_BASE_URL}
                   year={summaryYear}
                   month={summaryMonth}
+                  onOpenUploadDialog={handleOpenUploadDialog}
                 />
               </section>
-            </section>
+            </div>
 
             <section id="section-transactions">
               <BottomPanel
@@ -1115,30 +1225,22 @@ const App: React.FC = () => {
                 bulkCategoryId={bulkCategoryId}
                 setBulkCategoryId={setBulkCategoryId}
                 bulkUpdating={bulkUpdating}
-                bulkError={bulkError}
-                handleBulkCategoryUpdate={handleBulkCategoryUpdate}
-                categories={categories}
-                detailRef={detailRef}
-                selectedCategory={selectedCategory}
-                categoryMerchants={categoryMerchants}
-                categoryMerchantsLoading={categoryMerchantsLoading}
-                categoryMerchantsError={categoryMerchantsError}
-                reassignSelections={reassignSelections}
-                reassignError={reassignError}
-                reassigningMerchant={reassigningMerchant}
-                handleReassignSelectionChange={handleReassignSelectionChange}
-                handleReassign={handleReassign}
-                deletingTransactionId={deletingTransactionId}
-                handleFileChange={handleFileChange}
-                handleSubmit={handleSubmit}
-                files={files}
-                loading={loading}
-                error={error}
-                data={data}
-                onQuickActionsOpenFeed={() => handleNavClick("Transactions")}
-                onNavigateToSettings={() => setActiveNav("Settings")}
-              />
-            </section>
+              bulkError={bulkError}
+              handleBulkCategoryUpdate={handleBulkCategoryUpdate}
+              categories={categories}
+              detailRef={detailRef}
+              selectedCategory={selectedCategory}
+              categoryMerchants={categoryMerchants}
+              categoryMerchantsLoading={categoryMerchantsLoading}
+              categoryMerchantsError={categoryMerchantsError}
+              reassignSelections={reassignSelections}
+              reassignError={reassignError}
+              reassigningMerchant={reassigningMerchant}
+              handleReassignSelectionChange={handleReassignSelectionChange}
+              handleReassign={handleReassign}
+              deletingTransactionId={deletingTransactionId}
+            />
+          </section>
 
             {data && (
               <section className="card data-quality">

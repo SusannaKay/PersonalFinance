@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchBehaviorInsightsExtended } from "../api";
-import type { BehaviorInsightsExtended } from "../api";
+import type { BehaviorInsightsExtended, MonthlyChecklistBlock } from "../api";
 import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
 import { derivePatternDescription, derivePatternTitle } from "../utils/insightHelpers";
 import { useMonthlyAIOverview } from "../hooks/useMonthlyAIOverview";
@@ -9,117 +9,91 @@ type InsightDashboardProps = {
   apiBaseUrl: string;
   year: number;
   month: number;
+  onOpenUploadDialog?: () => void;
 };
 
-type LocalRules = {
-  reducePattern: string;
-  protectPattern: string;
-  experiment: string;
-};
-
-const DEFAULT_RULES: LocalRules = {
-  reducePattern: "",
-  protectPattern: "",
-  experiment: "",
-};
-
-const getStorageKey = (year: number, month: number) => `insight-rules-${year}-${month}`;
-
-const readStoredRules = (year: number, month: number): LocalRules => {
-  if (typeof window === "undefined") {
-    return { ...DEFAULT_RULES };
-  }
-  try {
-    const stored = window.localStorage.getItem(getStorageKey(year, month));
-    if (!stored) {
-      return { ...DEFAULT_RULES };
-    }
-    const parsed = JSON.parse(stored) as Partial<LocalRules>;
-    return {
-      reducePattern: parsed.reducePattern ?? "",
-      protectPattern: parsed.protectPattern ?? "",
-      experiment: parsed.experiment ?? "",
-    };
-  } catch {
-    return DEFAULT_RULES;
-  }
-};
-
-const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, month }) => {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<BehaviorInsightsExtended | null>(null);
-  const [localRules, setLocalRules] = useState<LocalRules>(() => readStoredRules(year, month));
+const InsightDashboard: React.FC<InsightDashboardProps> = ({
+  apiBaseUrl,
+  year,
+  month,
+  onOpenUploadDialog,
+}) => {
+  const [behaviorLoading, setBehaviorLoading] = useState(false);
+  const [behaviorError, setBehaviorError] = useState<string | null>(null);
+  const [behaviorData, setBehaviorData] = useState<BehaviorInsightsExtended | null>(null);
   const {
-    overview,
+    data: overview,
     loading: overviewLoading,
     error: overviewError,
-    loadOverview,
+    loadFromServer,
+    updateChecklist,
   } = useMonthlyAIOverview(apiBaseUrl, year, month);
-
-  useEffect(() => {
-    setLocalRules(readStoredRules(year, month));
-  }, [year, month]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(getStorageKey(year, month), JSON.stringify(localRules));
-    } catch {
-      // ignore storage errors
-    }
-  }, [localRules, year, month]);
-
-  useEffect(() => {
-    if (!overview) {
-      return;
-    }
-    setLocalRules((prev) => {
-      if (prev.reducePattern || prev.protectPattern || prev.experiment) {
-        return prev;
-      }
-      const focus = overview.recap.focus_next_month || [];
-      if (!focus.length) {
-        return prev;
-      }
-      return {
-        reducePattern: focus[0] ?? "",
-        protectPattern: focus[1] ?? "",
-        experiment: focus[2] ?? "",
-      };
-    });
-  }, [overview]);
 
   const currentMonthLabel = useMemo(
     () => `${MONTH_LABELS[month - 1] ?? month} ${year}`,
     [month, year]
   );
 
-  const handleLoadDashboard = async () => {
-    void loadOverview();
-    setLoading(true);
-    setError(null);
+  const loadBehavior = useCallback(async () => {
+    setBehaviorLoading(true);
+    setBehaviorError(null);
     try {
       const payload = await fetchBehaviorInsightsExtended(apiBaseUrl, year, month);
-      setData(payload);
+      setBehaviorData(payload);
     } catch (err) {
-      setData(null);
-      setError((err as Error).message || "Errore durante il caricamento della dashboard.");
+      setBehaviorData(null);
+      setBehaviorError(
+        (err as Error).message || "Errore durante il caricamento della dashboard."
+      );
     } finally {
-      setLoading(false);
+      setBehaviorLoading(false);
     }
-  };
+  }, [apiBaseUrl, year, month]);
 
-  const handleRulesChange =
-    (field: keyof LocalRules) => (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const value = event.target.value;
-      setLocalRules((prev) => ({
-        ...prev,
-        [field]: value,
-      }));
-    };
+  useEffect(() => {
+    void loadBehavior();
+    void loadFromServer(false);
+  }, [loadBehavior, loadFromServer]);
 
-  const netValue = data?.features.net;
+  const handleLoadDashboard = useCallback(() => {
+    void loadBehavior();
+    void loadFromServer(true);
+  }, [loadBehavior, loadFromServer]);
+
+  const featureMetrics = useMemo(() => {
+    if (!behaviorData) return [];
+    const { features } = behaviorData;
+    return [
+      { label: "Spesa totale", value: formatCurrency(Math.abs(features.total_expenses)) },
+      { label: "Entrate totali", value: formatCurrency(features.total_income) },
+      { label: "Netto", value: formatCurrency(features.net) },
+      { label: "Essenziali", value: formatCurrency(Math.abs(features.buckets.essentials_spent)) },
+      {
+        label: "Discrezionale",
+        value: formatCurrency(Math.abs(features.buckets.discretionary_spent)),
+      },
+      { label: "Crescita", value: formatCurrency(Math.abs(features.buckets.growth_spent)) },
+    ];
+  }, [behaviorData]);
+
+  const trendDeltas = behaviorData?.trend?.aggregates?.delta_current_vs_avg;
+  const trendCards = useMemo(() => {
+    if (!trendDeltas) return [] as { label: string; value: string }[];
+    return [
+      { label: "Totale vs media 3m", value: formatCurrency(trendDeltas.total_expenses) },
+      {
+        label: "Discrezionale vs media 3m",
+        value: formatCurrency(trendDeltas.discretionary_spent),
+      },
+      {
+        label: "Essenziali vs media 3m",
+        value: formatCurrency(trendDeltas.essentials_spent),
+      },
+      { label: "Crescita vs media 3m", value: formatCurrency(trendDeltas.growth_spent) },
+    ];
+  }, [trendDeltas]);
+
+  const netValue = behaviorData?.features.net;
   const netLabel =
     typeof netValue === "number"
       ? netValue >= 0
@@ -128,32 +102,14 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, m
       : "Saldo netto non disponibile";
 
   const summaryText =
-    overview?.insight.summary_short ?? data?.insights?.summary ?? "Nessuna sintesi disponibile.";
+    overview?.insight.summary_short ??
+    behaviorData?.insights?.summary ??
+    "Nessuna sintesi disponibile.";
   const patternList = overview?.insight.patterns ?? [];
   const microActions = overview?.insight.micro_actions ?? [];
   const recapBlock = overview?.recap;
-  const recapCards = [
-    {
-      key: "recap-summary",
-      title: recapBlock?.title ?? "Recap mensile",
-      points: recapBlock?.summary ? [recapBlock.summary] : [],
-    },
-    {
-      key: "recap-wins",
-      title: "Cose che stanno funzionando",
-      points: recapBlock?.wins ?? [],
-    },
-    {
-      key: "recap-watchouts",
-      title: "Cose da tenere d'occhio",
-      points: recapBlock?.watchouts ?? [],
-    },
-    {
-      key: "recap-focus",
-      title: "Focus prossimo mese",
-      points: recapBlock?.focus_next_month ?? [],
-    },
-  ];
+  const checklist: MonthlyChecklistBlock =
+    overview?.checklist ?? { micro_actions_done: [], focus_done: [] };
 
   return (
     <section className="card insight-dashboard">
@@ -170,22 +126,52 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, m
           <p className="behavior-period">
             Periodo: <strong>{currentMonthLabel}</strong>
           </p>
-          <button
-            type="button"
-            onClick={() => void handleLoadDashboard()}
-            disabled={loading || overviewLoading}
-          >
-            {loading ? "Sto caricando la dashboard..." : "Genera insight"}
-          </button>
+          <div className="insight-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            {onOpenUploadDialog && (
+              <button type="button" className="ghost-button" onClick={onOpenUploadDialog}>
+                Carica file
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLoadDashboard}
+              disabled={behaviorLoading || overviewLoading}
+            >
+              {overviewLoading ? "Sto generando insight..." : "Genera insight"}
+            </button>
+          </div>
         </div>
       </header>
 
-      {overviewLoading && (
+      {(behaviorLoading || overviewLoading) && (
         <p className="insight-loading-hint">Sto generando insight e recap...</p>
       )}
 
-      {error && <div className="error">{error}</div>}
+      {behaviorError && <div className="error">{behaviorError}</div>}
       {overviewError && <div className="error">{overviewError}</div>}
+
+      {behaviorData && (
+        <div className="behavior-content">
+          <div className="behavior-metrics">
+            {featureMetrics.map((item) => (
+              <div key={item.label} className="behavior-metric">
+                <p className="metric-label">{item.label}</p>
+                <p className="metric-value">{item.value}</p>
+              </div>
+            ))}
+          </div>
+          {trendCards.length > 0 && (
+            <div className="insight-recap-grid" style={{ marginTop: "12px" }}>
+              {trendCards.map((card) => (
+                <article key={card.label} className="insight-recap-card">
+                  <h4>{card.label}</h4>
+                  <p>{card.value}</p>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {overview ? (
         <>
@@ -207,12 +193,8 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, m
                     ⚠️
                   </span>
                   <div>
-                    <p className="insight-feed-title">
-                      {derivePatternTitle(pattern, index)}
-                    </p>
-                    <p className="insight-feed-text">
-                      {derivePatternDescription(pattern)}
-                    </p>
+                    <p className="insight-feed-title">{derivePatternTitle(pattern, index)}</p>
+                    <p className="insight-feed-text">{derivePatternDescription(pattern)}</p>
                   </div>
                 </article>
               ))
@@ -235,79 +217,99 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({ apiBaseUrl, year, m
                 </span>
                 <div>
                   <p className="insight-feed-title">3 micro-azioni suggerite</p>
-                  <ul className="insight-suggestions">
-                    {microActions.slice(0, 3).map((action, index) => (
-                      <li key={`${action}-${index}`}>{action}</li>
+                  <div className="insight-suggestions" style={{ display: "grid", gap: "8px" }}>
+                    {microActions.map((action, index) => (
+                      <label key={`${action}-${index}`} style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <input
+                          type="checkbox"
+                          checked={checklist.micro_actions_done[index] ?? false}
+                          onChange={(e) => {
+                            if (!overview) return;
+                            const updated: MonthlyChecklistBlock = {
+                              micro_actions_done: [...checklist.micro_actions_done],
+                              focus_done: [...checklist.focus_done],
+                            };
+                            updated.micro_actions_done[index] = e.target.checked;
+                            updateChecklist(updated);
+                          }}
+                        />
+                        {action}
+                      </label>
                     ))}
-                  </ul>
+                  </div>
                 </div>
               </article>
             )}
           </div>
 
           <div className="insight-recap-grid">
-            {recapCards.map((card) => (
-              <article key={card.key} className="insight-recap-card">
-                <h4>{card.title}</h4>
-                {card.points.length ? (
-                  <ul>
-                    {card.points.slice(0, 3).map((point, index) => (
-                      <li key={`${card.key}-${index}`}>{point}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="summary-empty">Nessun elemento.</p>
-                )}
-              </article>
-            ))}
-            {overview.recap.recap_markdown && (
+            <article className="insight-recap-card">
+              <h4>{recapBlock?.title || "Recap sintetico"}</h4>
+              <p>{recapBlock?.summary || "Nessun recap disponibile."}</p>
+            </article>
+            <article className="insight-recap-card">
+              <h4>Cose che stanno funzionando</h4>
+              {recapBlock?.wins?.length ? (
+                <ul>
+                  {recapBlock.wins.map((point, index) => (
+                    <li key={`win-${index}`}>{point}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="summary-empty">Nessun elemento.</p>
+              )}
+            </article>
+            <article className="insight-recap-card">
+              <h4>Cose da tenere d'occhio</h4>
+              {recapBlock?.watchouts?.length ? (
+                <ul>
+                  {recapBlock.watchouts.map((point, index) => (
+                    <li key={`watch-${index}`}>{point}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="summary-empty">Nessun elemento.</p>
+              )}
+            </article>
+            <article className="insight-recap-card">
+              <h4>3 focus per il prossimo mese</h4>
+              {recapBlock?.focus_next_month?.length ? (
+                <div className="insight-suggestions" style={{ display: "grid", gap: "8px" }}>
+                  {recapBlock.focus_next_month.map((text, index) => (
+                    <label key={`focus-${index}`} style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                      <input
+                        type="checkbox"
+                        checked={checklist.focus_done[index] ?? false}
+                        onChange={(e) => {
+                          if (!overview) return;
+                          const updated: MonthlyChecklistBlock = {
+                            micro_actions_done: [...checklist.micro_actions_done],
+                            focus_done: [...checklist.focus_done],
+                          };
+                          updated.focus_done[index] = e.target.checked;
+                          updateChecklist(updated);
+                        }}
+                      />
+                      {text}
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p className="summary-empty">Nessun elemento.</p>
+              )}
+            </article>
+            {recapBlock?.recap_markdown && (
               <article className="insight-recap-card insight-recap-card--markdown">
                 <h4>Testo completo</h4>
-                <pre>{overview.recap.recap_markdown}</pre>
+                <pre>{recapBlock.recap_markdown}</pre>
               </article>
             )}
           </div>
         </>
       ) : (
-        !overviewLoading && <p>Premi &quot;Genera insight&quot; per creare gli insight AI.</p>
+        !overviewLoading && <p>Premi "Genera insight" per creare gli insight AI.</p>
       )}
-
-      <section className="insight-section">
-        <header>
-          <h3>Regole per il prossimo mese</h3>
-          <p className="insight-subtitle">
-            Salva idee locali per il mese di {currentMonthLabel}. Rimangono sul tuo device.
-          </p>
-        </header>
-        <form className="insight-rules-form">
-          <label>
-            Regola per ridurre un pattern
-            <textarea
-              value={localRules.reducePattern}
-              onChange={handleRulesChange("reducePattern")}
-              rows={3}
-            />
-          </label>
-          <label>
-            Regola per proteggere qualcosa che funziona
-            <textarea
-              value={localRules.protectPattern}
-              onChange={handleRulesChange("protectPattern")}
-              rows={3}
-            />
-          </label>
-          <label>
-            Sperimentazione (es. zero-spend days)
-            <textarea
-              value={localRules.experiment}
-              onChange={handleRulesChange("experiment")}
-              rows={3}
-            />
-          </label>
-        </form>
-      </section>
     </section>
-
   );
 };
 

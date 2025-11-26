@@ -9,7 +9,6 @@ type HeroMonthlySummaryCardProps = {
   expenseBudget: number;
   netAmount: number;
   totalNetWorth: number;
-  onAnalyzeMonth?: () => void;
   onViewTransactions?: () => void;
 };
 
@@ -21,7 +20,6 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
   expenseBudget,
   netAmount,
   totalNetWorth,
-  onAnalyzeMonth,
   onViewTransactions,
 }) => {
   const statusLabel = netAmount >= 0 ? "Avanzo" : "Deficit";
@@ -35,7 +33,6 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
     netAmount < 0
       ? "Mese impegnativo: stai spendendo più di quanto entra."
       : "Buon andamento: stai spendendo meno di quanto entra.";
-  const handleAnalyzeMonth = onAnalyzeMonth ?? (() => {});
   const handleViewTransactions = onViewTransactions ?? (() => {});
 
   const kpiItems = [
@@ -94,9 +91,6 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
       </div>
       <p className="hero-message">{monthMessage}</p>
       <div className="hero-actions">
-        <button className="primary-button" type="button" onClick={handleAnalyzeMonth}>
-          Analizza il mese
-        </button>
         <button className="ghost-button" type="button" onClick={handleViewTransactions}>
           Vedi transazioni
         </button>

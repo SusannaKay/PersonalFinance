@@ -105,7 +105,6 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "illumia",
         "sorgenia",
         "luce",
-        "acqua",
         "imutari",
         "affitto",
         "condom",

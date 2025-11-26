@@ -1,36 +1,50 @@
 import { useCallback, useEffect, useState } from "react";
-import { fetchMonthlyAIOverview } from "../api";
-import type { MonthlyAIOverviewResponse } from "../api";
+import { fetchMonthlyAIOverview, updateMonthlyChecklist } from "../api";
+import type { MonthlyAIOverviewResponse, MonthlyChecklistBlock } from "../api";
 
 export function useMonthlyAIOverview(apiBaseUrl: string, year: number, month: number) {
-  const [overview, setOverview] = useState<MonthlyAIOverviewResponse | null>(null);
+  const [data, setData] = useState<MonthlyAIOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadOverview = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetchMonthlyAIOverview(apiBaseUrl, year, month);
-      setOverview(response);
-    } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : "Errore nel caricamento degli insight AI";
-      setError(message);
-      setOverview(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [apiBaseUrl, year, month]);
+  const loadFromServer = useCallback(
+    async (forceRefresh: boolean) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetchMonthlyAIOverview(apiBaseUrl, year, month, forceRefresh);
+        setData(response);
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Errore nel caricamento degli insight AI";
+        setError(message);
+        setData(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [apiBaseUrl, year, month]
+  );
+
+  const updateChecklist = useCallback(
+    async (checklist: MonthlyChecklistBlock) => {
+      try {
+        const saved = await updateMonthlyChecklist(apiBaseUrl, year, month, checklist);
+        setData((prev) => (prev ? { ...prev, checklist: saved } : prev));
+      } catch (err) {
+        console.error("Failed to update checklist", err);
+      }
+    },
+    [apiBaseUrl, year, month]
+  );
 
   useEffect(() => {
-    setOverview(null);
+    setData(null);
     setError(null);
     setLoading(false);
   }, [apiBaseUrl, year, month]);
 
-  return { overview, loading, error, loadOverview };
+  return { data, loading, error, loadFromServer, updateChecklist };
 }
-

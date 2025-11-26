@@ -32,6 +32,7 @@ from db import (
     get_category_monthly_trend,
     get_category_label,
     get_connection,
+    get_monthly_ai_overview as db_get_monthly_ai_overview,
     get_transaction_by_id,
     init_db,
     reload_categories_from_db,
@@ -40,6 +41,7 @@ from db import (
     set_merchant_category_override,
     update_category_label,
     update_transactions_category,
+    upsert_monthly_ai_overview,
 )
 
 from .ai_behavior_insights import (
@@ -151,11 +153,22 @@ class MonthlyRecapBlock(BaseModel):
     recap_markdown: str
 
 
+class MonthlyChecklistBlock(BaseModel):
+    micro_actions_done: List[bool]
+    focus_done: List[bool]
+
+
 class MonthlyAIOverviewResponse(BaseModel):
     year: int
     month: int
     insight: MonthlyInsightBlock
     recap: MonthlyRecapBlock
+    checklist: MonthlyChecklistBlock
+
+
+class MonthlyChecklistUpdate(BaseModel):
+    micro_actions_done: List[bool]
+    focus_done: List[bool]
 
 
 class MonthlyRecapResponse(BaseModel):
@@ -445,7 +458,7 @@ def get_behavior_insights_completi(year: int, month: int) -> BehaviorInsightsExt
 
 
 @app.get("/behavior/monthly/ai-overview", response_model=MonthlyAIOverviewResponse)
-def get_monthly_ai_overview(year: int, month: int) -> MonthlyAIOverviewResponse:
+def get_monthly_ai_overview(year: int, month: int, force_refresh: bool = False) -> MonthlyAIOverviewResponse:
     if month < 1 or month > 12:
         raise HTTPException(status_code=400, detail="month must be between 1 and 12")
     try:
@@ -455,17 +468,90 @@ def get_monthly_ai_overview(year: int, month: int) -> MonthlyAIOverviewResponse:
 
     conn = get_connection()
     try:
+        if not force_refresh:
+            saved = db_get_monthly_ai_overview(conn, year, month)
+            if saved is not None:
+                checklist = saved.get("checklist") or {
+                    "micro_actions_done": [False] * len(saved["insight"].get("micro_actions", [])),
+                    "focus_done": [False] * len(saved["recap"].get("focus_next_month", [])),
+                }
+                return {
+                    "year": year,
+                    "month": month,
+                    "insight": saved["insight"],
+                    "recap": saved["recap"],
+                    "checklist": checklist,
+                }
+
         recap_input = build_monthly_recap_input(conn, year, month)
+        overview = generate_monthly_overview(recap_input)
+        checklist = overview.get("checklist") or {
+            "micro_actions_done": [False] * len(overview["insight"].get("micro_actions", [])),
+            "focus_done": [False] * len(overview["recap"].get("focus_next_month", [])),
+        }
+
+        upsert_monthly_ai_overview(
+            conn,
+            year,
+            month,
+            overview["insight"],
+            overview["recap"],
+            checklist,
+        )
+
+        return {
+            "year": year,
+            "month": month,
+            "insight": overview["insight"],
+            "recap": overview["recap"],
+            "checklist": checklist,
+        }
     finally:
         conn.close()
 
-    overview = generate_monthly_overview(recap_input)
-    return {
-        "year": year,
-        "month": month,
-        "insight": overview["insight"],
-        "recap": overview["recap"],
-    }
+
+@app.patch("/behavior/monthly/ai-overview/checklist", response_model=MonthlyChecklistBlock)
+def update_monthly_ai_checklist(year: int, month: int, payload: MonthlyChecklistUpdate) -> MonthlyChecklistBlock:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        record = db_get_monthly_ai_overview(conn, year, month)
+        if record is None:
+            record = {
+                "insight": {"summary_short": "", "patterns": [], "micro_actions": []},
+                "recap": {
+                    "title": "",
+                    "summary": "",
+                    "wins": [],
+                    "watchouts": [],
+                    "focus_next_month": [],
+                    "recap_markdown": "",
+                },
+                "checklist": {"micro_actions_done": [], "focus_done": []},
+            }
+
+        checklist = {
+            "micro_actions_done": payload.micro_actions_done,
+            "focus_done": payload.focus_done,
+        }
+        upsert_monthly_ai_overview(
+            conn,
+            year,
+            month,
+            record["insight"],
+            record["recap"],
+            checklist,
+        )
+
+        return checklist
+    finally:
+        conn.close()
 
 
 @app.get("/behavior/monthly/recap", response_model=MonthlyRecapResponse)

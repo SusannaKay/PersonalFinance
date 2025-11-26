@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   BarChart,
@@ -38,18 +38,18 @@ const CategoryTrendChart = ({ apiBaseUrl, categoryId }: CategoryTrendChartProps)
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CategoryMonthlyTrend | null>(null);
 
-  const handleLoadTrend = useCallback(async () => {
+  const loadTrend = useCallback(async (selectedYear: number) => {
     setLoading(true);
     setError(null);
     try {
-      const nextData = await fetchCategoryMonthlyTrend(apiBaseUrl, categoryId, year);
+      const nextData = await fetchCategoryMonthlyTrend(apiBaseUrl, categoryId, selectedYear);
       setData(nextData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossibile caricare il trend");
     } finally {
       setLoading(false);
     }
-  }, [apiBaseUrl, categoryId, year]);
+  }, [apiBaseUrl, categoryId]);
 
   const chartData = useMemo(() => {
     if (!data) return [];
@@ -67,6 +67,10 @@ const CategoryTrendChart = ({ apiBaseUrl, categoryId }: CategoryTrendChartProps)
     setYear(Number.isNaN(nextYear) || nextYear <= 0 ? currentYear : nextYear);
   };
 
+  useEffect(() => {
+    void loadTrend(year);
+  }, [loadTrend, year]);
+
   return (
     <div className="category-trend-chart">
       <div className="category-trend-header">
@@ -82,9 +86,7 @@ const CategoryTrendChart = ({ apiBaseUrl, categoryId }: CategoryTrendChartProps)
             <span>Anno</span>
             <input type="number" min="2000" max="2100" value={year} onChange={handleYearChange} />
           </label>
-          <button type="button" onClick={handleLoadTrend} disabled={loading}>
-            {loading ? "Caricamento..." : "Carica trend"}
-          </button>
+          {loading && <span>Caricamento...</span>}
         </div>
       </div>
       {error && <div className="error">{error}</div>}
@@ -102,7 +104,7 @@ const CategoryTrendChart = ({ apiBaseUrl, categoryId }: CategoryTrendChartProps)
         </>
       ) : (
         <p className="chart-placeholder">
-          Carica il trend per vedere come varia la spesa durante l&apos;anno.
+          Seleziona un anno per vedere come varia la spesa durante l&apos;anno.
         </p>
       )}
     </div>

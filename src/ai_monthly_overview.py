@@ -22,13 +22,17 @@ FALLBACK_OVERVIEW = {
         "focus_next_month": [],
         "recap_markdown": "Impossibile generare il recap questo mese.",
     },
+    "checklist": {
+        "micro_actions_done": [],
+        "focus_done": [],
+    },
 }
 
 
 def _get_client() -> OpenAI:
-    api_key = os.environ.get("OPENAI_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENAI_KEY")
     if not api_key:
-        raise RuntimeError("Missing OPENAI_KEY")
+        raise RuntimeError("Missing OPENAI_API_KEY")
     base_url = os.environ.get("OPENAI_ENDPOINT") or os.environ.get("OPENAI_BASE_URL")
     kwargs: Dict[str, Any] = {"api_key": api_key}
     if base_url:
@@ -103,61 +107,70 @@ def build_overview_prompt(recap_input: Dict[str, Any]) -> str:
 
     prompt_lines = [
         f"Periodo analizzato: anno {year}, mese {str(month).zfill(2)}.",
-        f"Entrate totali: {total_income} EUR. Spese totali: {total_expenses} EUR. Netto: {net} EUR.",
-        f"Bucket comportamentali (spesa): Essenziali {essentials} EUR, Discrezionali {discretionary} EUR, Crescita {growth} EUR.",
-        f"Giorni con spesa: {days_with_spend}. Giorni zero-spend: {zero_spend_days}.",
-        f"Spesa weekend vs feriali: {weekend_spent} EUR vs {weekday_spent} EUR.",
         (
-            "Trend 3 mesi (delta vs media): "
-            f"totale {delta_total} EUR, discrezionale {delta_discretionary} EUR, "
-            f"essenziali {delta_essentials} EUR, crescita {delta_growth} EUR."
+          "KPI del mese: spesa totale "
+          f"{total_expenses} EUR, entrate totali {total_income} EUR, netto {net} EUR."
         ),
-        f"Top categorie del mese: {categories}.",
-        f"Top 3 merchant del mese: {merchants}.",
+        (
+          "Distribuzione essenziali / discrezionali / crescita: "
+          f"{essentials} / {discretionary} / {growth} EUR."
+        ),
+        (
+          "Giorni con spesa vs zero-spend: "
+          f"{days_with_spend} vs {zero_spend_days}. "
+          f"Weekend vs feriali: {weekend_spent} EUR vs {weekday_spent} EUR."
+        ),
+        (
+          "Trend ultimi 3 mesi (delta mese corrente vs media): "
+          f"totale {delta_total} EUR, discrezionale {delta_discretionary} EUR, "
+          f"essenziali {delta_essentials} EUR, crescita {delta_growth} EUR."
+        ),
+        f"Top 3 categorie: {categories}.",
+        f"Top 3 merchant: {merchants}.",
     ]
 
     prompt_lines.append(
-        "Agisci come un coach di comportamento finanziario: sei gentile, pratico, non giudicante. "
-        "Non dai consigli di investimento o fiscali."
+        "Sei un coach di comportamento finanziario personale. Non dai consigli di investimento o fiscali. "
+        "Tono gentile, non giudicante, pratico."
     )
     prompt_lines.append(
-        "Devi produrre DUE blocchi coordinati: "
-        "1) un blocco di insight numerici e azionabili per la sezione 'Insight AI'; "
-        "2) un blocco narrativo e motivazionale per la sezione 'Recap AI del mese', "
-        "includendo anche tre focus pratici per il prossimo mese."
+        "Devi produrre due blocchi coordinati: \n"
+        "1) blocco insight numerico e azionabile (Insight AI).\n"
+        "2) blocco narrativo di recap con focus pratici (Recap AI del mese)."
     )
     prompt_lines.append(
-        "Rispondi in italiano, sii chiaro e concreto. Restituisci SOLO un oggetto JSON (nessun testo extra) "
-        "con questo schema esatto:\n"
+        "Restituisci SOLO un oggetto JSON, senza testo fuori dal JSON, con questa struttura esatta:\n"
         "{\n"
         '  "insight": {\n'
-        '    "summary_short": "Max 3 frasi sui numeri del mese",\n'
-        '    "patterns": ["pattern 1", "pattern 2", ...],\n'
-        '    "micro_actions": ["azione 1", "azione 2", "azione 3"]\n'
+        '    "summary_short": "Max 3 frasi sui numeri del mese.",\n'
+        '    "patterns": [\n'
+        '      "Pattern numerici/comportamentali, es: \'Spese discrezionali +23% rispetto alla media 3 mesi\'."\n'
+        "    ],\n"
+        '    "micro_actions": [\n'
+        '      "3 azioni pratiche, 1 frase ciascuna, es: \'Imposta un tetto di 150€ per delivery e controlla a metà mese\'."\n'
+        "    ]\n"
         "  },\n"
         '  "recap": {\n'
-        '    "title": "Titolo breve",\n'
-        '    "summary": "3-4 frasi narrative",\n'
-        '    "wins": ["cosa funziona", "..."],\n'
-        '    "watchouts": ["attenzione su...", "..."],\n'
-        '    "focus_next_month": ["focus 1", "focus 2", "focus 3"],\n'
-        '    "recap_markdown": "testo markdown con 3-5 paragrafi + 3 bullet di focus"\n'
+        '    "title": "Titolo breve del mese.",\n'
+        '    "summary": "3–4 frasi che raccontano l\'andamento del mese con contesto.",\n'
+        '    "wins": [\n'
+        '      "2–4 cose che stanno funzionando.",\n'
+        '      "..."\n'
+        "    ],\n"
+        '    "watchouts": [\n'
+        '      "2–4 cose da tenere d\'occhio.",\n'
+        '      "..."\n'
+        "    ],\n"
+        '    "focus_next_month": [\n'
+        '      "3 focus realistici per il prossimo mese.",\n'
+        '      "Questi 3 punti verranno proposti come \'obiettivi\' nella UI."\n'
+        "    ],\n"
+        '    "recap_markdown": "Testo markdown con 3–5 paragrafi + 3 bullet di focus."\n'
         "  }\n"
         "}"
     )
     prompt_lines.append(
-        "Regole per il blocco 'insight': summary_short massimo tre frasi sui numeri, "
-        "ogni voce di 'patterns' deve descrivere un pattern quantificabile (con % o confronto), "
-        "le 'micro_actions' sono tre comandi concreti e brevi in forma imperativa."
-    )
-    prompt_lines.append(
-        "Regole per il blocco 'recap': titolo breve, summary narrativo gentile, "
-        "wins e watchouts tra 2 e 4 elementi ciascuno, "
-        "focus_next_month contiene tre idee realistici che verranno usate come suggerimenti di regole. "
-        "Il recap_markdown deve includere 3-5 paragrafi e chiudere con 3 bullet di focus."
-    )
-    prompt_lines.append(
-        "Usa un tono incoraggiante, evita giudizi morali. Nessuna introduzione o spiegazione esterna al JSON."
+        "Regole: evita giudizi morali, usa tono di incoraggiamento. Rispetta lo schema e i vincoli di lunghezza."
     )
 
     return "\n".join(prompt_lines)
@@ -191,7 +204,12 @@ def _normalize_overview(payload: Dict[str, Any]) -> Dict[str, Any]:
         "recap_markdown": str(recap_raw.get("recap_markdown") or "").strip(),
     }
 
-    return {"insight": insight, "recap": recap}
+    checklist = {
+        "micro_actions_done": [False] * len(insight["micro_actions"]),
+        "focus_done": [False] * len(recap["focus_next_month"]),
+    }
+
+    return {"insight": insight, "recap": recap, "checklist": checklist}
 
 
 def _fallback_copy() -> Dict[str, Any]:
