@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Tuple
 
 ESSENTIALS_CATEGORIES = {
@@ -283,6 +283,11 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     to_key = end_date.isoformat()
     cur = conn.cursor()
 
+    has_type_column = any(
+        row[1] == "type" for row in cur.execute("PRAGMA table_info(transactions)")
+    )
+    spending_condition = "(amount < 0 OR type = 'expense')" if has_type_column else "amount < 0"
+
     cur.execute(
         """
         SELECT
@@ -297,6 +302,51 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     total_income = float(income_row[0] or 0.0)
     total_expenses = float(income_row[1] or 0.0)
     net = float(total_income + total_expenses)
+
+    cur.execute(
+        f"""
+        SELECT COUNT(DISTINCT date)
+        FROM transactions
+        WHERE date >= ? AND date < ? AND {spending_condition}
+        """,
+        (from_key, to_key),
+    )
+    spending_days_row = cur.fetchone()
+    spending_days = int(spending_days_row[0] or 0) if spending_days_row else 0
+    days_in_month = (end_date - start_date).days
+    zero_spend_days = max(days_in_month - spending_days, 0)
+    avg_spent_per_spending_day = (
+        abs(total_expenses) / spending_days if spending_days else 0.0
+    )
+    estimated_zero_spend_saving = zero_spend_days * avg_spent_per_spending_day
+
+    cur.execute(
+        f"""
+        SELECT
+            substr(t.date, 1, 10) AS date_only,
+            SUM(ABS(t.amount)) AS total_spent
+        FROM transactions AS t
+        WHERE t.date >= ? AND t.date < ? AND {spending_condition}
+        GROUP BY date_only
+        ORDER BY date_only
+        """,
+        (from_key, to_key),
+    )
+    daily_expense_rows = cur.fetchall()
+    expenses_by_date = {
+        row[0]: float(row[1] or 0.0) for row in daily_expense_rows if row[0]
+    }
+
+    daily_expenses = []
+    for day_offset in range(days_in_month):
+        day = start_date + timedelta(days=day_offset)
+        day_key = day.isoformat()
+        daily_expenses.append(
+            {
+                "date": day_key,
+                "amount": float(expenses_by_date.get(day_key, 0.0)),
+            }
+        )
 
     cur.execute(
         """
@@ -375,6 +425,10 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         "by_category": by_category,
         "by_tag": by_tag,
         "top_merchants": top_merchants,
+        "spending_days": spending_days,
+        "zero_spend_days": zero_spend_days,
+        "estimated_zero_spend_saving": estimated_zero_spend_saving,
+        "daily_expenses": daily_expenses,
     }
 
 

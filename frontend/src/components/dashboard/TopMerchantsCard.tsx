@@ -1,10 +1,10 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { formatCurrency } from "../../utils/formatting";
 
 export type MerchantOverview = {
   name: string;
-  total: string | number;
-  transactions: number;
+  totalAmount: number;
+  transactionCount: number;
 };
 
 type TopMerchantsCardProps = {
@@ -16,7 +16,19 @@ const TopMerchantsCard: React.FC<TopMerchantsCardProps> = ({
   merchants,
   onOpenTransactions,
 }) => {
-  const rows = merchants.slice(0, 5);
+  const [sortMode, setSortMode] = useState<"amount" | "count">("amount");
+
+  const sortedMerchants = useMemo(() => {
+    const copy = [...merchants];
+    return copy.sort((a, b) => {
+      if (sortMode === "amount") {
+        return b.totalAmount - a.totalAmount;
+      }
+      return b.transactionCount - a.transactionCount;
+    });
+  }, [merchants, sortMode]);
+
+  const rows = sortedMerchants.slice(0, 5);
   const handleOpenTransactions = onOpenTransactions ?? (() => {});
 
   return (
@@ -26,6 +38,16 @@ const TopMerchantsCard: React.FC<TopMerchantsCardProps> = ({
           <p className="section-label">Highlights</p>
           <h3>Top merchants</h3>
         </div>
+        <div className="top-merchants-header">
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as "amount" | "count")}
+            className="top-merchants-select"
+          >
+            <option value="amount">per spesa</option>
+            <option value="count">per transazioni</option>
+          </select>
+        </div>
       </header>
       <div className="top-merchants-list">
         {rows.length ? (
@@ -34,14 +56,12 @@ const TopMerchantsCard: React.FC<TopMerchantsCardProps> = ({
               <div className="top-merchant-info">
                 <span className="top-merchant-name">{merchant.name}</span>
                 <span className="top-merchant-detail">
-                  {merchant.transactions} transazione
-                  {merchant.transactions !== 1 ? "i" : ""}
+                  {formatCurrency(merchant.totalAmount)} · {merchant.transactionCount}{" "}
+                  {merchant.transactionCount === 1 ? "transazione" : "transazioni"}
                 </span>
               </div>
               <span className="top-merchant-amount">
-                {typeof merchant.total === "number"
-                  ? formatCurrency(merchant.total)
-                  : merchant.total}
+                {formatCurrency(merchant.totalAmount)}
               </span>
             </div>
           ))

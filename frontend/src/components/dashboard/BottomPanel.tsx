@@ -114,56 +114,6 @@ const BottomPanel: React.FC<BottomPanelProps> = ({
   deletingTransactionId,
 }) => (
   <div className="bottom-panel">
-    <section id="section-trends" className="trend-transactions">
-      <article className="card trend-panel">
-        <header>
-          <div>
-            <p className="section-label">Trends</p>
-            <h3>{trendTitle}</h3>
-          </div>
-          <div className="trend-toggle">
-            <button
-              type="button"
-              className={trendType === "income" ? "active" : ""}
-              onClick={() => setTrendType("income")}
-            >
-              Income
-            </button>
-            <button
-              type="button"
-              className={trendType === "expense" ? "active" : ""}
-              onClick={() => setTrendType("expense")}
-            >
-              Expenses
-            </button>
-          </div>
-        </header>
-        {trendRows.length ? (
-          <ul className="trend-list">
-            {trendRows.slice(0, 6).map((row) => (
-              <li key={row.category_id}>
-                <div className="trend-row">
-                  <span>{row.label}</span>
-                  <span>{formatCurrency(row.actual)}</span>
-                </div>
-                <div className="trend-bar">
-                  <div
-                    className="trend-value"
-                    style={{
-                      width: `${trendMax ? (row.actual / trendMax) * 100 : 0}%`,
-                      backgroundColor: chartLegendForRow(row),
-                    }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>Nessun trend per il tipo selezionato.</p>
-        )}
-      </article>
-    </section>
-
     <section className="card transactions-card">
       <header>
         <div>

@@ -13,6 +13,7 @@ FALLBACK_OVERVIEW = {
         "summary_short": "Impossibile generare insight AI per questo mese.",
         "patterns": [],
         "micro_actions": [],
+        "zero_spend_days_target_next_month": 0,
     },
     "recap": {
         "title": "Recap non disponibile",
@@ -148,7 +149,8 @@ def build_overview_prompt(recap_input: Dict[str, Any]) -> str:
         "    ],\n"
         '    "micro_actions": [\n'
         '      "3 azioni pratiche, 1 frase ciascuna, es: \'Imposta un tetto di 150€ per delivery e controlla a metà mese\'."\n'
-        "    ]\n"
+        "    ],\n"
+        '    "zero_spend_days_target_next_month": 5\n'
         "  },\n"
         '  "recap": {\n'
         '    "title": "Titolo breve del mese.",\n'
@@ -172,6 +174,9 @@ def build_overview_prompt(recap_input: Dict[str, Any]) -> str:
     prompt_lines.append(
         "Regole: evita giudizi morali, usa tono di incoraggiamento. Rispetta lo schema e i vincoli di lunghezza."
     )
+    prompt_lines.append(
+        "Includi SEMPRE un campo zero_spend_days_target_next_month nel JSON, che rappresenta il numero di giorni senza spesa suggerito per il mese successivo, coerente con le abitudini attuali dell'utente (né troppo facile, né impossibile)."
+    )
 
     return "\n".join(prompt_lines)
 
@@ -190,10 +195,19 @@ def _normalize_overview(payload: Dict[str, Any]) -> Dict[str, Any]:
     insight_raw = payload.get("insight") or {}
     recap_raw = payload.get("recap") or {}
 
+    def _safe_int(value: Any) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
     insight = {
         "summary_short": str(insight_raw.get("summary_short") or "").strip(),
         "patterns": _ensure_list_of_strings(insight_raw.get("patterns")),
         "micro_actions": _ensure_list_of_strings(insight_raw.get("micro_actions")),
+        "zero_spend_days_target_next_month": _safe_int(
+            insight_raw.get("zero_spend_days_target_next_month")
+        ),
     }
     recap = {
         "title": str(recap_raw.get("title") or "").strip(),

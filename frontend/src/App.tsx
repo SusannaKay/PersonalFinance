@@ -5,7 +5,6 @@ import DashboardHeader from "./components/dashboard/DashboardHeader";
 import HeroMonthlySummaryCard from "./components/dashboard/HeroMonthlySummaryCard";
 import CategoriesOverview from "./components/dashboard/CategoriesOverview";
 import TopMerchantsCard from "./components/dashboard/TopMerchantsCard";
-import CategoryBreakdownsRow from "./components/dashboard/CategoryBreakdownsRow";
 import InsightsPanel from "./components/dashboard/InsightsPanel";
 import BottomPanel from "./components/dashboard/BottomPanel";
 import QuickActionsPanel from "./components/dashboard/QuickActionsPanel";
@@ -14,9 +13,11 @@ import {
   createCategory,
   deleteCategory,
   fetchCategories,
+  fetchSyncStatus,
+  runSync,
   updateCategory,
 } from "./api";
-import type { CategoryInfo } from "./api";
+import type { CategoryInfo, SyncStatus } from "./api";
 import { CategoriesSettingsPage } from "./components/settings/CategoriesSettingsPage";
 import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
 
@@ -84,6 +85,11 @@ type CategoryMerchantsResponse = {
   merchants: CategoryMerchant[];
 };
 
+type DailyExpense = {
+  date: string;
+  amount: number;
+};
+
 type CategoryTransactionsResponse = {
   category_id: string;
   category_label: string;
@@ -99,6 +105,16 @@ type MonthlySummary = {
   by_category: MonthlyCategorySummary[];
   by_tag: TagSummary[];
   top_merchants: TopMerchant[];
+   spending_days?: number;
+   zero_spend_days?: number;
+   estimated_zero_spend_saving?: number;
+  daily_expenses?: DailyExpense[];
+};
+
+type ZeroSpendGoal = {
+  year: number;
+  month: number;
+  zero_spend_days_target: number | null;
 };
 
 type BudgetRow = {
@@ -111,7 +127,7 @@ type BudgetRow = {
   type: "income" | "expense";
 };
 
-const API_BASE_URL = "http://localhost:8000";
+const API_BASE_URL = "http://localhost:8001";
 const CLEAN_API_URL = `${API_BASE_URL}/clean`;
 
 const resolveApiAssetUrl = (path: string) => {
@@ -204,6 +220,9 @@ const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CleanResponse | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
 
   const now = new Date();
@@ -248,6 +267,7 @@ const App: React.FC = () => {
   const [bulkCategoryId, setBulkCategoryId] = useState("");
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [zeroSpendTarget, setZeroSpendTarget] = useState<number | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const [allTransactionsMode, setAllTransactionsMode] = useState(false);
 
@@ -335,11 +355,27 @@ const App: React.FC = () => {
     return (await response.json()) as MonthlySummary;
   }, [summaryMonth, summaryYear]);
 
+  const fetchZeroSpendGoal = useCallback(async (): Promise<number | null> => {
+    const response = await fetch(
+      `${API_BASE_URL}/behavior/goals/zero-spend?year=${summaryYear}&month=${summaryMonth}`
+    );
+    if (!response.ok) {
+      return null;
+    }
+    const payload = (await response.json()) as ZeroSpendGoal;
+    const value = payload?.zero_spend_days_target;
+    return typeof value === "number" ? value : null;
+  }, [summaryMonth, summaryYear]);
+
   const refreshSummaryData = useCallback(async () => {
-    const summary = await fetchMonthlySummary();
+    const [summary, goal] = await Promise.all([
+      fetchMonthlySummary(),
+      fetchZeroSpendGoal().catch(() => null),
+    ]);
     setSummaryData(summary);
+    setZeroSpendTarget(goal);
     return summary;
-  }, [fetchMonthlySummary]);
+  }, [fetchMonthlySummary, fetchZeroSpendGoal]);
 
   const refreshCategories = useCallback(async () => {
     setCategoryListLoading(true);
@@ -421,6 +457,7 @@ const App: React.FC = () => {
   const handleSummaryLoad = useCallback(async () => {
     setSummaryError(null);
     setSummaryLoading(true);
+    setZeroSpendTarget(null);
     setSelectedCategory(null);
     setCategoryMerchants([]);
     setCategoryMerchantsError(null);
@@ -431,10 +468,41 @@ const App: React.FC = () => {
     } catch (err) {
       setSummaryError((err as Error).message);
       setSummaryData(null);
+      setZeroSpendTarget(null);
     } finally {
       setSummaryLoading(false);
     }
   }, [refreshSummaryData]);
+
+  const refreshSyncStatus = useCallback(async () => {
+    setSyncError(null);
+    try {
+      const status = await fetchSyncStatus(API_BASE_URL);
+      setSyncStatus(status);
+    } catch (err) {
+      setSyncError((err as Error).message);
+    }
+  }, []);
+
+  const handleRunSync = useCallback(async () => {
+    setSyncLoading(true);
+    setSyncError(null);
+    setSyncStatus((prev) => ({
+      last_sync_ts: prev?.last_sync_ts ?? null,
+      last_sync_status: "running",
+      last_sync_message: "Sync in corso...",
+    }));
+    try {
+      await runSync(API_BASE_URL);
+    } catch (err) {
+      setSyncError((err as Error).message);
+    } finally {
+      setSyncLoading(false);
+      window.setTimeout(() => {
+        void refreshSyncStatus();
+      }, 1200);
+    }
+  }, [refreshSyncStatus]);
 
   const fetchCategoryMerchantsData = useCallback(
     async (categoryId: string) => {
@@ -674,6 +742,11 @@ const App: React.FC = () => {
   }, [refreshCategories]);
 
   useEffect(() => {
+    void refreshSyncStatus();
+    void handleRunSync();
+  }, [refreshSyncStatus, handleRunSync]);
+
+  useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
@@ -709,6 +782,17 @@ const App: React.FC = () => {
     [summaryMonth, summaryYear]
   );
 
+  const syncStatusLabel = useMemo(() => {
+    if (!syncStatus?.last_sync_ts) {
+      return "Mai";
+    }
+    const parsed = new Date(syncStatus.last_sync_ts);
+    if (Number.isNaN(parsed.getTime())) {
+      return syncStatus.last_sync_ts;
+    }
+    return parsed.toLocaleString("it-IT");
+  }, [syncStatus]);
+
   const incomeBudgetRows = useMemo(() => {
     if (!summaryData) return [] as BudgetRow[];
     const entries = summaryData.by_category.filter((item) => item.amount_sum > 0);
@@ -725,6 +809,7 @@ const App: React.FC = () => {
   const totalExpenses = Math.abs(summaryData?.total_expenses ?? 0);
   const netResult = summaryData?.net ?? 0;
   const totalSavings = Math.max(netResult, 0);
+  const dailyExpenses = summaryData?.daily_expenses ?? [];
 
   const totalIncomeBudget = incomeBudgetRows.reduce((sum, row) => sum + row.budget, 0);
   const totalExpenseBudget = expenseBudgetRows.reduce((sum, row) => sum + row.budget, 0);
@@ -735,8 +820,8 @@ const App: React.FC = () => {
     () =>
       topMerchants.map((merchant) => ({
         name: merchant.merchant_clean || "—",
-        total: formatCurrency(Math.abs(merchant.total_spent)),
-        transactions: merchant.transactions_count,
+        totalAmount: Math.abs(merchant.total_spent),
+        transactionCount: merchant.transactions_count,
       })),
     [topMerchants]
   );
@@ -775,39 +860,6 @@ const App: React.FC = () => {
     () => new Set(selectedTransactionIds),
     [selectedTransactionIds]
   );
-  const savingsBreakdown = useMemo(() => {
-    const base = totalSavings || 0;
-    return [
-      {
-        label: "Conto Risparmio",
-        actual: base * 0.6,
-        budget: 2000,
-        color: "#3b82f6",
-      },
-      {
-        label: "Chequing Account",
-        actual: base * 0.25,
-        budget: 1200,
-        color: "#38bdf8",
-      },
-      {
-        label: "Emergency Fund",
-        actual: base * 0.15,
-        budget: 1500,
-        color: "#0ea5e9",
-      },
-    ];
-  }, [totalSavings]);
-
-  const savingsChartRows: BudgetRow[] = savingsBreakdown.map((item) => ({
-    category_id: item.label,
-    label: item.label,
-    actual: item.actual,
-    budget: item.budget,
-    difference: item.budget - item.actual,
-    completion: item.budget === 0 ? 0 : item.actual / item.budget,
-    type: "income",
-  }));
 
   const unallocatedAmount = summaryData?.by_category.find(
     (row) => row.category_id === "unknown"
@@ -822,6 +874,11 @@ const App: React.FC = () => {
   const periodCompletion = daysInMonth ? daysElapsed / daysInMonth : 0;
   const savingsRate = totalIncome === 0 ? 0 : Math.max(0, (totalIncome + (summaryData?.total_expenses ?? 0)) / totalIncome);
   const burnRate = totalIncome === 0 ? 0 : totalExpenses / totalIncome;
+  const spendingDays = summaryData?.spending_days ?? 0;
+  const zeroSpendDays = summaryData?.zero_spend_days ?? 0;
+  const estimatedSaved = summaryData?.estimated_zero_spend_saving ?? 0;
+  const reachedTarget =
+    zeroSpendTarget != null && zeroSpendDays >= zeroSpendTarget;
 
   const highlightCards = [
     {
@@ -840,9 +897,16 @@ const App: React.FC = () => {
       helper: `${formatCurrency(totalSavings)} accantonati`,
     },
     {
-      label: "Unknown items",
-      value: unallocatedAmount ? formatCurrency(Math.abs(unallocatedAmount)) : "0",
-      helper: "Seleziona categoria 'Non riconosciuto' per sistemare",
+      label: "Zero-spent days",
+      value:
+        zeroSpendTarget != null
+          ? `${zeroSpendDays} / ${zeroSpendTarget}`
+          : `${zeroSpendDays}`,
+      helper:
+        zeroSpendDays > 0 && estimatedSaved > 0
+          ? `Risparmio stimato: ${formatCurrency(estimatedSaved)}`
+          : "Carica il mese per vedere i giorni senza spesa",
+      status: reachedTarget ? "success" : "default",
     },
   ];
 
@@ -851,45 +915,6 @@ const App: React.FC = () => {
 
   const chartLegendForRow = (row: BudgetRow) =>
     CATEGORY_COLORS[row.category_id] ?? "#cbd5f5";
-
-  const donutStyle = (rows: BudgetRow[]) => {
-    const total = rows.reduce((sum, row) => sum + row.actual, 0);
-    if (total === 0) {
-      return "#e2e8f0";
-    }
-    let start = 0;
-    const segments: string[] = [];
-    rows.forEach((row) => {
-      if (row.actual <= 0) return;
-      const part = row.actual / total;
-      const from = start * 360;
-      const to = (start + part) * 360;
-      start += part;
-      segments.push(`${chartLegendForRow(row)} ${from}deg ${to}deg`);
-    });
-    if (!segments.length) {
-      return "#e2e8f0";
-    }
-    return `conic-gradient(${segments.join(", ")})`;
-  };
-
-  const breakdownItems = (rows: BudgetRow[]) =>
-    rows.slice(0, 5).map((row) => ({
-      label: row.label,
-      amount: formatCurrency(row.actual),
-      color: chartLegendForRow(row),
-    }));
-
-  const buildBreakdown = (title: string, total: number, rows: BudgetRow[]) => ({
-    title,
-    total: formatCurrency(total),
-    donutStyle: donutStyle(rows),
-    items: breakdownItems(rows),
-  });
-
-  const incomeBreakdown = buildBreakdown("Income", totalIncome, incomeBudgetRows);
-  const expenseBreakdown = buildBreakdown("Expenses", totalExpenses, expenseBudgetRows);
-  const savingsBreakdownData = buildBreakdown("Savings", totalSavings, savingsChartRows);
 
   const totalNetWorth = BASE_NET_WORTH + (summaryData?.net ?? 0);
 
@@ -937,12 +962,6 @@ const App: React.FC = () => {
           ))}
         </nav>
         <div className="nav-actions">
-          <div className="pill">
-            <span role="img" aria-hidden>
-              🔔
-            </span>
-            <span>Notifications</span>
-          </div>
           <div className="pill success">
             {unallocatedAmount && Math.abs(unallocatedAmount) > 0
               ? `${formatCurrency(Math.abs(unallocatedAmount))} unallocated`
@@ -1016,9 +1035,14 @@ const App: React.FC = () => {
           monthOptions={monthOptions}
           isLoading={summaryLoading}
           error={summaryError}
+          syncLoading={syncLoading}
+          syncStatus={syncStatusLabel}
+          syncMessage={syncStatus?.last_sync_message ?? null}
+          syncError={syncError}
           onYearChange={(event) => setSummaryYear(Number(event.target.value))}
           onMonthChange={(event) => setSummaryMonth(Number(event.target.value))}
           onReload={() => void handleSummaryLoad()}
+          onSync={() => void handleRunSync()}
         />
 
         {activeNav === "Settings" ? (
@@ -1038,13 +1062,20 @@ const App: React.FC = () => {
         ) : (
           <>
             <section className="highlight-row">
-              {highlightCards.map((card) => (
-                <article key={card.label} className="card highlight-card">
+              {highlightCards.map((card) => {
+                const statusClass =
+                  card.status === "success" ? " highlight-card--success" : "";
+                return (
+                  <article
+                    key={card.label}
+                    className={`card highlight-card${statusClass}`}
+                  >
                   <p className="highlight-card__label">{card.label}</p>
                   <p className="highlight-card__value">{card.value}</p>
                   <p className="highlight-card__helper">{card.helper}</p>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </section>
 
             <div className="dashboard-columns">
@@ -1059,12 +1090,68 @@ const App: React.FC = () => {
                       expenseBudget={totalExpenseBudget}
                       netAmount={netResult}
                       totalNetWorth={totalNetWorth}
+                      dailyExpenses={dailyExpenses}
                       onViewTransactions={handleViewAllTransactions}
                     />
                     <CategoriesOverview
                       categories={expenseCategoryHighlights}
                       onViewAllCategories={() => handleNavClick("Budget")}
+                      onCategoryClick={handleBudgetRowClick}
                     />
+                    <section id="section-trends" className="trend-transactions">
+                      <article className="card trend-panel">
+                        <header>
+                          <div>
+                            <p className="section-label">Trends</p>
+                            <h3>{trendTitle}</h3>
+                          </div>
+                          <div className="trend-toggle">
+                            <button
+                              type="button"
+                              className={trendType === "income" ? "active" : ""}
+                              onClick={() => setTrendType("income")}
+                            >
+                              Income
+                            </button>
+                            <button
+                              type="button"
+                              className={trendType === "expense" ? "active" : ""}
+                              onClick={() => setTrendType("expense")}
+                            >
+                              Expenses
+                            </button>
+                          </div>
+                        </header>
+                        {trendRows.length ? (
+                          <ul className="trend-list">
+                            {trendRows.slice(0, 6).map((row) => (
+                              <li
+                                key={row.category_id}
+                                role="button"
+                                onClick={() => handleBudgetRowClick(row.category_id)}
+                                tabIndex={0}
+                              >
+                                <div className="trend-row">
+                                  <span>{row.label}</span>
+                                  <span>{formatCurrency(row.actual)}</span>
+                                </div>
+                                <div className="trend-bar">
+                                  <div
+                                    className="trend-value"
+                                    style={{
+                                      width: `${trendMax ? (row.actual / trendMax) * 100 : 0}%`,
+                                      backgroundColor: chartLegendForRow(row),
+                                    }}
+                                  />
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p>Nessun trend per il tipo selezionato.</p>
+                        )}
+                      </article>
+                    </section>
                     <TopMerchantsCard
                       merchants={overviewMerchants}
                       onOpenTransactions={() => handleNavClick("Transactions")}
@@ -1087,18 +1174,15 @@ const App: React.FC = () => {
                       <table>
                         <thead>
                           <tr>
-                            <th>Categoria</th>
-                            <th>Budget</th>
-                            <th>Actual</th>
-                            <th>Difference</th>
-                            <th className="with-info">
-                              Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {incomeBudgetRows.map((row) => (
-                            <tr
+                          <th>Categoria</th>
+                          <th>Budget</th>
+                          <th>Actual</th>
+                          <th>Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {incomeBudgetRows.map((row) => (
+                          <tr
                               key={row.category_id}
                               className={
                                 selectedCategory?.category_id === row.category_id ? "selected" : ""
@@ -1110,15 +1194,6 @@ const App: React.FC = () => {
                               <td>{formatCurrency(row.actual)}</td>
                               <td className={row.difference < 0 ? "negative" : "positive"}>
                                 {formatCurrency(row.difference)}
-                              </td>
-                              <td>
-                                <div className="progress">
-                                  <div
-                                    className="progress-value income"
-                                    style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
-                                  />
-                                </div>
-                                {formatPercentage(row.completion)}
                               </td>
                             </tr>
                           ))}
@@ -1141,18 +1216,15 @@ const App: React.FC = () => {
                       <table>
                         <thead>
                           <tr>
-                            <th>Categoria</th>
-                            <th>Budget</th>
-                            <th>Actual</th>
-                            <th>Difference</th>
-                            <th className="with-info">
-                              Completion <InfoIcon label="Rapporto tra actual e budget per categoria" />
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {expenseBudgetRows.map((row) => (
-                            <tr
+                          <th>Categoria</th>
+                          <th>Budget</th>
+                          <th>Actual</th>
+                          <th>Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {expenseBudgetRows.map((row) => (
+                          <tr
                               key={row.category_id}
                               className={
                                 selectedCategory?.category_id === row.category_id ? "selected" : ""
@@ -1165,15 +1237,6 @@ const App: React.FC = () => {
                               <td className={row.difference < 0 ? "negative" : "positive"}>
                                 {formatCurrency(row.difference)}
                               </td>
-                              <td>
-                                <div className="progress">
-                                  <div
-                                    className="progress-value expense"
-                                    style={{ width: `${Math.min(row.completion, 1) * 100}%` }}
-                                  />
-                                </div>
-                                {formatPercentage(row.completion)}
-                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -1184,11 +1247,6 @@ const App: React.FC = () => {
                   </article>
                 </section>
 
-                <CategoryBreakdownsRow
-                  incomeBreakdown={incomeBreakdown}
-                  expenseBreakdown={expenseBreakdown}
-                  savingsBreakdown={savingsBreakdownData}
-                />
               </div>
 
               <section id="section-behavior-insights">

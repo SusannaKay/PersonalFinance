@@ -6,9 +6,14 @@ type DashboardHeaderProps = {
   monthOptions: string[];
   isLoading: boolean;
   error?: string | null;
+  syncLoading?: boolean;
+  syncStatus?: string | null;
+  syncMessage?: string | null;
+  syncError?: string | null;
   onYearChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onMonthChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onReload: () => void;
+  onSync?: () => void;
 };
 
 const DashboardHeader: React.FC<DashboardHeaderProps> = ({
@@ -17,9 +22,14 @@ const DashboardHeader: React.FC<DashboardHeaderProps> = ({
   monthOptions,
   isLoading,
   error,
+  syncLoading,
+  syncStatus,
+  syncMessage,
+  syncError,
   onYearChange,
   onMonthChange,
   onReload,
+  onSync,
 }) => (
   <section id="section-dashboard" className="dashboard-header compact">
     <div className="dashboard-header__left">
@@ -53,8 +63,23 @@ const DashboardHeader: React.FC<DashboardHeaderProps> = ({
       >
         {isLoading ? "Caricamento..." : "Carica riepilogo"}
       </button>
+      {onSync && (
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={onSync}
+          disabled={syncLoading}
+        >
+          {syncLoading ? "Sync in corso..." : "Sync Brain"}
+        </button>
+      )}
     </div>
+    {syncStatus && (
+      <p className="sync-status-line">Ultimo sync: {syncStatus}</p>
+    )}
+    {syncMessage && <p className="sync-status-line">{syncMessage}</p>}
     {error && <p className="error-message">{error}</p>}
+    {syncError && <p className="error-message">{syncError}</p>}
   </section>
 );
 

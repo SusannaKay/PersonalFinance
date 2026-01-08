@@ -13,11 +13,13 @@ export type CategoryHighlight = {
 type CategoriesOverviewProps = {
   categories: CategoryHighlight[];
   onViewAllCategories?: () => void;
+  onCategoryClick?: (categoryId: string) => void;
 };
 
 const CategoriesOverview: React.FC<CategoriesOverviewProps> = ({
   categories,
   onViewAllCategories,
+  onCategoryClick,
 }) => {
   if (!categories.length) {
     return null;
@@ -49,7 +51,12 @@ const CategoriesOverview: React.FC<CategoriesOverviewProps> = ({
             : "Budget non impostato";
 
           return (
-            <article key={category.id} className="category-card">
+            <article
+              key={category.id}
+              className="category-card"
+              onClick={() => onCategoryClick?.(category.id)}
+              role="button"
+            >
               <div className="category-card-header">
                 <p className="category-card-label">{category.name}</p>
                 <span className="category-card-type">{category.typeLabel}</span>

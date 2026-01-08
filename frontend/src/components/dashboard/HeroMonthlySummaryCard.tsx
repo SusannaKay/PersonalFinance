@@ -1,5 +1,11 @@
 import React from "react";
 import { formatCurrency, formatPercentage } from "../../utils/formatting";
+import { DailyExpensesBarChart } from "./DailyExpensesBarChart";
+
+type DailyExpense = {
+  date: string;
+  amount: number;
+};
 
 type HeroMonthlySummaryCardProps = {
   periodLabel: string;
@@ -9,6 +15,7 @@ type HeroMonthlySummaryCardProps = {
   expenseBudget: number;
   netAmount: number;
   totalNetWorth: number;
+  dailyExpenses?: DailyExpense[];
   onViewTransactions?: () => void;
 };
 
@@ -20,6 +27,7 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
   expenseBudget,
   netAmount,
   totalNetWorth,
+  dailyExpenses,
   onViewTransactions,
 }) => {
   const statusLabel = netAmount >= 0 ? "Avanzo" : "Deficit";
@@ -53,6 +61,8 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
       value: formatCurrency(expenseBudget),
     },
   ];
+
+  const hasDailyExpenses = Boolean(dailyExpenses && dailyExpenses.length);
 
   // Hero card con netto e KPI mese.
   return (
@@ -95,7 +105,15 @@ const HeroMonthlySummaryCard: React.FC<HeroMonthlySummaryCardProps> = ({
           Vedi transazioni
         </button>
       </div>
-      <p className="hero-net-worth">Patrimonio netto attuale: {formatCurrency(totalNetWorth)}</p>
+      <p className="hero-net-worth">
+        Patrimonio netto attuale: {formatCurrency(totalNetWorth)}
+      </p>
+      {hasDailyExpenses ? (
+        <div className="hero-summary__chart">
+          <h3 className="hero-summary__chart-title">Andamento spese giornaliere</h3>
+          <DailyExpensesBarChart data={dailyExpenses} />
+        </div>
+      ) : null}
     </section>
   );
 };

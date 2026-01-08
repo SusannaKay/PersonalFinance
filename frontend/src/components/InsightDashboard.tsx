@@ -242,7 +242,7 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
             )}
           </div>
 
-          <div className="insight-recap-grid">
+          <div className="insight-recap-stack">
             <article className="insight-recap-card">
               <h4>{recapBlock?.title || "Recap sintetico"}</h4>
               <p>{recapBlock?.summary || "Nessun recap disponibile."}</p>
@@ -298,12 +298,6 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
                 <p className="summary-empty">Nessun elemento.</p>
               )}
             </article>
-            {recapBlock?.recap_markdown && (
-              <article className="insight-recap-card insight-recap-card--markdown">
-                <h4>Testo completo</h4>
-                <pre>{recapBlock.recap_markdown}</pre>
-              </article>
-            )}
           </div>
         </>
       ) : (

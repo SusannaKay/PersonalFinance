@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from datetime import date, datetime
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -42,7 +42,10 @@ from db import (
     update_category_label,
     update_transactions_category,
     upsert_monthly_ai_overview,
+    upsert_behavior_goal,
+    get_behavior_goal,
 )
+from .brain_sync import loadSyncState, runSync
 
 from .ai_behavior_insights import (
     generate_behavior_insights,
@@ -138,10 +141,17 @@ class BehaviorInsightsExtended(BaseModel):
     insights: Dict[str, Any]
 
 
+class ZeroSpendGoal(BaseModel):
+    year: int
+    month: int
+    zero_spend_days_target: Optional[int] = None
+
+
 class MonthlyInsightBlock(BaseModel):
     summary_short: str
     patterns: List[str]
     micro_actions: List[str]
+    zero_spend_days_target_next_month: Optional[int] = None
 
 
 class MonthlyRecapBlock(BaseModel):
@@ -196,6 +206,11 @@ class CategoryMerchant(BaseModel):
     merchant_raw_samples: List[str]
 
 
+class DailyExpense(BaseModel):
+    date: date
+    amount: float
+
+
 class MonthlySummary(BaseModel):
     year: int
     month: int
@@ -205,6 +220,10 @@ class MonthlySummary(BaseModel):
     by_category: List[MonthlyCategorySummary]
     by_tag: List[TagSummary]
     top_merchants: List[TopMerchant]
+    spending_days: Optional[int] = None
+    zero_spend_days: Optional[int] = None
+    estimated_zero_spend_saving: Optional[float] = None
+    daily_expenses: List[DailyExpense] = []
 
 
 class CategoryMonthlyPoint(BaseModel):
@@ -221,6 +240,16 @@ class CategoryMonthlyTrend(BaseModel):
 class CategoryInfo(BaseModel):
     id: str
     label: str
+
+
+class SyncStatusResponse(BaseModel):
+    last_sync_ts: Optional[str] = None
+    last_sync_status: Optional[str] = None
+    last_sync_message: Optional[str] = None
+
+
+class SyncRunResponse(BaseModel):
+    status: str
 
 
 class CategoryMutationRequest(BaseModel):
@@ -287,6 +316,18 @@ class TagSuggestion(BaseModel):
     reason: str
 
 
+@app.get("/sync/status", response_model=SyncStatusResponse)
+def get_sync_status() -> SyncStatusResponse:
+    state = loadSyncState()
+    return SyncStatusResponse(**state)
+
+
+@app.post("/sync/run", response_model=SyncRunResponse)
+def run_sync(background_tasks: BackgroundTasks) -> SyncRunResponse:
+    background_tasks.add_task(runSync)
+    return SyncRunResponse(status="started")
+
+
 def _safe_value(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
@@ -302,6 +343,12 @@ def _month_range(year: int, month: int) -> tuple[date, date]:
     else:
         end = date(year, month + 1, 1)
     return start, end
+
+
+def _next_year_month(year: int, month: int) -> tuple[int, int]:
+    if month == 12:
+        return year + 1, 1
+    return year, month + 1
 
 
 def _parse_date(value: object) -> Optional[date]:
@@ -388,6 +435,13 @@ def get_monthly_summary(year: int, month: int) -> MonthlySummary:
             TopMerchant(**item)
             for item in summary_data.get("top_merchants", [])
         ],
+        spending_days=summary_data.get("spending_days"),
+        zero_spend_days=summary_data.get("zero_spend_days"),
+        estimated_zero_spend_saving=summary_data.get("estimated_zero_spend_saving"),
+        daily_expenses=[
+            DailyExpense(**item)
+            for item in summary_data.get("daily_expenses", [])
+        ],
     )
 
 
@@ -466,25 +520,53 @@ def get_monthly_ai_overview(year: int, month: int, force_refresh: bool = False) 
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    def _with_zero_target(insight: Dict[str, Any]) -> Dict[str, Any]:
+        insight = dict(insight or {})
+        target = insight.get("zero_spend_days_target_next_month")
+        try:
+            insight["zero_spend_days_target_next_month"] = int(target)
+        except (TypeError, ValueError):
+            insight["zero_spend_days_target_next_month"] = 0
+        return insight
+
     conn = get_connection()
     try:
         if not force_refresh:
             saved = db_get_monthly_ai_overview(conn, year, month)
             if saved is not None:
+                saved_insight = _with_zero_target(saved["insight"])
+                if "zero_spend_days_target_next_month" in saved["insight"]:
+                    next_year, next_month = _next_year_month(year, month)
+                    upsert_behavior_goal(
+                        conn,
+                        next_year,
+                        next_month,
+                        "zero_spend_days",
+                        saved_insight.get("zero_spend_days_target_next_month", 0),
+                    )
                 checklist = saved.get("checklist") or {
-                    "micro_actions_done": [False] * len(saved["insight"].get("micro_actions", [])),
+                    "micro_actions_done": [False] * len(saved_insight.get("micro_actions", [])),
                     "focus_done": [False] * len(saved["recap"].get("focus_next_month", [])),
                 }
                 return {
                     "year": year,
                     "month": month,
-                    "insight": saved["insight"],
+                    "insight": saved_insight,
                     "recap": saved["recap"],
                     "checklist": checklist,
                 }
 
         recap_input = build_monthly_recap_input(conn, year, month)
         overview = generate_monthly_overview(recap_input)
+        normalized_insight = _with_zero_target(overview["insight"])
+        next_year, next_month = _next_year_month(year, month)
+        upsert_behavior_goal(
+            conn,
+            next_year,
+            next_month,
+            "zero_spend_days",
+            normalized_insight.get("zero_spend_days_target_next_month", 0),
+        )
         checklist = overview.get("checklist") or {
             "micro_actions_done": [False] * len(overview["insight"].get("micro_actions", [])),
             "focus_done": [False] * len(overview["recap"].get("focus_next_month", [])),
@@ -494,7 +576,7 @@ def get_monthly_ai_overview(year: int, month: int, force_refresh: bool = False) 
             conn,
             year,
             month,
-            overview["insight"],
+            normalized_insight,
             overview["recap"],
             checklist,
         )
@@ -502,10 +584,31 @@ def get_monthly_ai_overview(year: int, month: int, force_refresh: bool = False) 
         return {
             "year": year,
             "month": month,
-            "insight": overview["insight"],
+            "insight": normalized_insight,
             "recap": overview["recap"],
             "checklist": checklist,
         }
+    finally:
+        conn.close()
+
+
+@app.get("/behavior/goals/zero-spend", response_model=ZeroSpendGoal)
+def get_zero_spend_goal(year: int, month: int) -> ZeroSpendGoal:
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
+    try:
+        _month_range(year, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    conn = get_connection()
+    try:
+        target = get_behavior_goal(conn, year, month, "zero_spend_days")
+        return ZeroSpendGoal(
+            year=year,
+            month=month,
+            zero_spend_days_target=target,
+        )
     finally:
         conn.close()
 

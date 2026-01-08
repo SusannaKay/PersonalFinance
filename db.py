@@ -100,6 +100,7 @@ def init_db() -> None:
                 account TEXT,
                 category_id TEXT NOT NULL,
                 source_file TEXT,
+                source TEXT NOT NULL DEFAULT 'financeapp',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(category_id) REFERENCES categories(id)
             );
@@ -131,8 +132,34 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(year, month)
             );
+
+            CREATE TABLE IF NOT EXISTS behavior_goals (
+                user_id TEXT NOT NULL DEFAULT 'default',
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL,
+                goal_type TEXT NOT NULL,
+                target_value INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, year, month, goal_type)
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_sync_ts TEXT,
+                last_sync_status TEXT,
+                last_sync_message TEXT,
+                updated_at TEXT NOT NULL
+            );
             """
         )
+
+        info = cur.execute("PRAGMA table_info(transactions)").fetchall()
+        columns = {row[1] for row in info}
+        if "source" not in columns:
+            cur.execute(
+                "ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'financeapp'"
+            )
 
         existing = {
             row[0] for row in cur.execute("SELECT id FROM categories").fetchall()
@@ -165,6 +192,81 @@ def _ensure_override_table(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE merchant_category_overrides ADD COLUMN source TEXT NOT NULL DEFAULT 'user'"
         )
+
+
+def _ensure_sync_state_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sync_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            last_sync_ts TEXT,
+            last_sync_status TEXT,
+            last_sync_message TEXT,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO sync_state (id, last_sync_ts, last_sync_status, last_sync_message, updated_at)
+        VALUES (1, NULL, NULL, NULL, ?)
+        """,
+        (datetime.utcnow().isoformat(),),
+    )
+
+
+def get_sync_state(conn: sqlite3.Connection) -> Dict[str, Optional[str]]:
+    _ensure_sync_state_table(conn)
+    cur = conn.cursor()
+    row = cur.execute(
+        "SELECT last_sync_ts, last_sync_status, last_sync_message FROM sync_state WHERE id = 1"
+    ).fetchone()
+    if not row:
+        return {
+            "last_sync_ts": None,
+            "last_sync_status": None,
+            "last_sync_message": None,
+        }
+    return {
+        "last_sync_ts": row[0],
+        "last_sync_status": row[1],
+        "last_sync_message": row[2],
+    }
+
+
+def update_sync_state(
+    conn: sqlite3.Connection,
+    *,
+    last_sync_ts: Optional[str] = None,
+    last_sync_status: Optional[str] = None,
+    last_sync_message: Optional[str] = None,
+) -> None:
+    _ensure_sync_state_table(conn)
+    current = get_sync_state(conn)
+    updated = {
+        "last_sync_ts": last_sync_ts if last_sync_ts is not None else current["last_sync_ts"],
+        "last_sync_status": (
+            last_sync_status if last_sync_status is not None else current["last_sync_status"]
+        ),
+        "last_sync_message": (
+            last_sync_message if last_sync_message is not None else current["last_sync_message"]
+        ),
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+    conn.execute(
+        """
+        UPDATE sync_state
+        SET last_sync_ts = ?, last_sync_status = ?, last_sync_message = ?, updated_at = ?
+        WHERE id = 1
+        """,
+        (
+            updated["last_sync_ts"],
+            updated["last_sync_status"],
+            updated["last_sync_message"],
+            updated["updated_at"],
+        ),
+    )
+    conn.commit()
 
 
 def _ensure_category_exists(cur: sqlite3.Cursor, category_id: str) -> None:
@@ -623,6 +725,7 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
             merchant_clean = _clean_text(row["merchant_clean"])
             merchant_raw = _clean_text(row["merchant_raw"])
             account_value = _clean_text(row.get("account"))
+            source_value = _clean_text(row.get("source")) or "financeapp"
             if not date_value or not merchant_clean or not merchant_raw:
                 print("Skipping row missing mandatory fields date/merchant.")
                 skipped += 1
@@ -650,8 +753,8 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
                 """
                 INSERT INTO transactions (
                     date, merchant_raw, merchant_clean, amount, currency,
-                    account, category_id, source_file, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    account, category_id, source_file, source, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     date_value,
@@ -662,6 +765,7 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
                     account_value,
                     category_id,
                     _clean_text(row.get("source_file")),
+                    source_value,
                     now,
                 ),
             )
@@ -830,6 +934,49 @@ def upsert_monthly_ai_overview(
         ),
     )
     conn.commit()
+
+
+def upsert_behavior_goal(
+    conn,
+    year: int,
+    month: int,
+    goal_type: str,
+    target_value: int,
+    user_id: str = "default",
+) -> None:
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO behavior_goals (user_id, year, month, goal_type, target_value, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id, year, month, goal_type) DO UPDATE SET
+            target_value = excluded.target_value,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (user_id, year, month, goal_type, int(target_value)),
+    )
+    conn.commit()
+
+
+def get_behavior_goal(
+    conn, year: int, month: int, goal_type: str, user_id: str = "default"
+) -> Optional[int]:
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT target_value
+        FROM behavior_goals
+        WHERE user_id = ? AND year = ? AND month = ? AND goal_type = ?
+        """,
+        (user_id, year, month, goal_type),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    try:
+        return int(row["target_value"])
+    except (TypeError, ValueError):
+        return None
 
 
 def set_merchant_category_override(merchant_clean: str, category_id: str) -> int:

@@ -49,6 +49,8 @@ Per replicare il flusso “cerco indizi → decido una categoria” puoi mantene
 | `OPENAI_MODEL` | Modello chat completions di default (es. `gpt-4o-mini`) |
 | `OPENAI_ENDPOINT` | Endpoint compatibile OpenAI per le chiamate HTTP dirette (`ai_merchant_mapper`) |
 | `OPENAI_TAG_MODEL` | (Opzionale) override del modello per il suggerimento tag |
+| `BRAIN_URL` | Base URL del server Brain per la sync |
+| `BRAIN_SHARED_TOKEN` | Token condiviso per autenticare la sync Brain |
 
 Le variabili possono essere definite in `.env` (già ignorato da git).
 
@@ -67,7 +69,7 @@ Output prodotti:
 ### Avvio
 ```bash
 source .venv/bin/activate
-python run_api.py      # esegue uvicorn su http://localhost:8000 con reload
+python run_api.py      # esegue uvicorn su http://localhost:8001 con reload
 ```
 
 ### Rotte principali
@@ -87,7 +89,7 @@ cd frontend
 npm install
 npm run dev     # http://localhost:5173
 ```
-Per collegarsi all'API locale lasciare `API_BASE_URL = http://localhost:8000` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
+Per collegarsi all'API locale lasciare `API_BASE_URL = http://localhost:8001` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
 
 ## Workflow suggerito
 1. Copia gli estratti conto CSV/XLS in `data/`.

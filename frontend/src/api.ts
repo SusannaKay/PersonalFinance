@@ -65,6 +65,12 @@ export type BehaviorInsightsExtended = {
   insights: BehaviorInsightsCore;
 };
 
+export type SyncStatus = {
+  last_sync_ts: string | null;
+  last_sync_status: string | null;
+  last_sync_message: string | null;
+};
+
 export type MonthlyInsightBlock = {
   summary_short: string;
   patterns: string[];
@@ -139,6 +145,22 @@ export async function fetchMonthlyAIOverview(
   const res = await fetch(`${baseUrl}/behavior/monthly/ai-overview?${params.toString()}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch monthly AI overview: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchSyncStatus(baseUrl: string): Promise<SyncStatus> {
+  const res = await fetch(`${baseUrl}/sync/status`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch sync status: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function runSync(baseUrl: string): Promise<{ status: string }> {
+  const res = await fetch(`${baseUrl}/sync/run`, { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Failed to start sync: ${res.status}`);
   }
   return res.json();
 }
