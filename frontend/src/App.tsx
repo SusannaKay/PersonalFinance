@@ -1,25 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import "./App.css";
-import InfoIcon from "./components/InfoIcon";
 import DashboardHeader from "./components/dashboard/DashboardHeader";
-import HeroMonthlySummaryCard from "./components/dashboard/HeroMonthlySummaryCard";
-import CategoriesOverview from "./components/dashboard/CategoriesOverview";
-import TopMerchantsCard from "./components/dashboard/TopMerchantsCard";
+import MonthlyNetCalendar from "./components/dashboard/MonthlyNetCalendar";
 import InsightsPanel from "./components/dashboard/InsightsPanel";
-import BottomPanel from "./components/dashboard/BottomPanel";
 import QuickActionsPanel from "./components/dashboard/QuickActionsPanel";
-import {
-  bulkUpdateTransactionCategory,
-  createCategory,
-  deleteCategory,
-  fetchCategories,
-  fetchSyncStatus,
-  runSync,
-  updateCategory,
+import BudgetPage from "./components/budget/BudgetPage";
+import TransactionsPage from "./components/transactions/TransactionsPage";
+import { Modal } from "./components/common/Modal";
+import { useRetainedValue } from "./hooks/useRetainedValue";
+import type {
+  BudgetRow,
+  CategoryBudgetRow,
+  MonthlyCategorySummary,
+  RecurringExpenseCandidate,
+  SavingsObjective,
 } from "./api";
-import type { CategoryInfo, SyncStatus } from "./api";
 import { CategoriesSettingsPage } from "./components/settings/CategoriesSettingsPage";
+import { FinancialPlanningPage } from "./components/settings/FinancialPlanningPage";
 import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
+import { useCategories } from "./hooks/useCategories";
+import { useCategoryMerchants } from "./hooks/useCategoryMerchants";
+import { useMonthlyBudgets } from "./hooks/useMonthlyBudgets";
+import { useMonthlySummary } from "./hooks/useMonthlySummary";
+import { useRecurringRules } from "./hooks/useRecurringRules";
+import { useSavingsObjectives } from "./hooks/useSavingsObjectives";
 
 type CategorySummary = {
   category: string;
@@ -46,88 +50,56 @@ type CleanResponse = {
   csv_url?: string | null;
 };
 
-type MonthlyCategorySummary = {
-  category_id: string;
+type ColumnMappingField = {
+  field: string;
   label: string;
-  amount_sum: number;
+  required: boolean;
+  current_column: string | null;
+  needs_selection: boolean;
 };
 
-type TagSummary = {
-  tag: string;
-  amount_sum: number;
+type ColumnMappingSetup = {
+  filename: string;
+  signature: string;
+  columns: string[];
+  mapping: Record<string, string>;
+  fields: ColumnMappingField[];
+  missing_fields: string[];
 };
 
-type TopMerchant = {
-  merchant_clean: string;
-  total_spent: number;
-  transactions_count: number;
+type MappingRequiredDetail = {
+  code: "column_mapping_required";
+  message: string;
+  setups: ColumnMappingSetup[];
 };
 
-type CategoryMerchant = {
-  merchant_clean: string;
-  amount_sum: number;
-  transactions_count: number;
-  merchant_raw_samples: string[];
+const clampPaydayToMonth = (year: number, monthIndex: number, paydayDay: number) => {
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return Math.min(Math.max(paydayDay, 1), lastDay);
 };
 
-type CategoryTransaction = {
-  id: number;
-  date: string;
-  merchant_clean: string;
-  merchant_raw: string;
-  amount: number;
-  tags?: string[];
+const buildPaydayInfo = (paydayDay: number) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const displayMonthDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  const todayDay = today.getDate();
+  const makeDate = (year: number, monthIndex: number) => {
+    const day = clampPaydayToMonth(year, monthIndex, paydayDay);
+    return new Date(year, monthIndex, day);
+  };
+  let payday = makeDate(today.getFullYear(), today.getMonth());
+  if (payday < today) {
+    payday = makeDate(today.getFullYear(), today.getMonth() + 1);
+  }
+  const daysRemaining = Math.max(0, Math.round((payday.getTime() - today.getTime()) / 86_400_000));
+  return { payday, daysRemaining, displayMonthDays, todayDay };
 };
 
-type CategoryMerchantsResponse = {
-  category_id: string;
-  category_label: string;
-  merchants: CategoryMerchant[];
+const formatPaydayDate = (date: Date) => {
+  return date.toLocaleDateString("it-IT", { day: "2-digit", month: "long" }).toUpperCase();
 };
 
-type DailyExpense = {
-  date: string;
-  amount: number;
-};
-
-type CategoryTransactionsResponse = {
-  category_id: string;
-  category_label: string;
-  transactions: CategoryTransaction[];
-};
-
-type MonthlySummary = {
-  year: number;
-  month: number;
-  total_income: number;
-  total_expenses: number;
-  net: number;
-  by_category: MonthlyCategorySummary[];
-  by_tag: TagSummary[];
-  top_merchants: TopMerchant[];
-   spending_days?: number;
-   zero_spend_days?: number;
-   estimated_zero_spend_saving?: number;
-  daily_expenses?: DailyExpense[];
-};
-
-type ZeroSpendGoal = {
-  year: number;
-  month: number;
-  zero_spend_days_target: number | null;
-};
-
-type BudgetRow = {
-  category_id: string;
-  label: string;
-  actual: number;
-  budget: number;
-  difference: number;
-  completion: number;
-  type: "income" | "expense";
-};
-
-const API_BASE_URL = "http://localhost:8001";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8001";
 const CLEAN_API_URL = `${API_BASE_URL}/clean`;
 
 const resolveApiAssetUrl = (path: string) => {
@@ -137,71 +109,63 @@ const resolveApiAssetUrl = (path: string) => {
   return `${API_BASE_URL}${path}`;
 };
 
-const NAV_ITEMS = ["Dashboard", "Budget", "Transactions", "Insight", "Settings"];
+const NAV_ITEMS = ["Dashboard", "Pianificazione", "Budget", "Transactions", "Insight", "Settings"];
+
+const NAV_META: Record<string, { icon: string; helper: string }> = {
+  Dashboard: { icon: "⌂", helper: "Stato mese" },
+  Pianificazione: { icon: "◌", helper: "Budget e obiettivi" },
+  Budget: { icon: "▤", helper: "Categorie" },
+  Transactions: { icon: "≡", helper: "Movimenti" },
+  Insight: { icon: "✦", helper: "Money Coach" },
+  Settings: { icon: "⚙", helper: "Setup tecnico" },
+};
 
 const SECTION_ANCHORS: Record<string, string> = {
   Dashboard: "section-dashboard",
+  Pianificazione: "section-planning",
   Budget: "section-budget",
   Transactions: "section-transactions",
   Insight: "section-behavior-insights",
   Settings: "section-settings",
 };
 
-  const CATEGORY_BUDGETS: Record<string, number> = {
-  housing: 1200,
-  groceries: 480,
-  health: 200,
-  transport: 250,
-  car: 320,
-  tabacchi: 120,
-  shopping: 350,
-  pets: 120,
-  subscriptions: 90,
-  entertainment: 220,
-  travel: 500,
-  work: 180,
-  investments: 800,
-};
-
-const CATEGORY_BUDGETS_STORAGE_KEY = "personal-finance-category-budgets";
-
-const CATEGORY_COLORS: Record<string, string> = {
-  housing: "#34d399",
-  groceries: "#10b981",
-  health: "#6ee7b7",
-  transport: "#22d3ee",
-  car: "#38bdf8",
-  tabacchi: "#a855f7",
-  shopping: "#f472b6",
-  pets: "#fb7185",
-  subscriptions: "#f97316",
-  entertainment: "#facc15",
-  travel: "#ef4444",
-  work: "#60a5fa",
-  investments: "#2563eb",
-  unknown: "#94a3b8",
-};
-
-const BASE_NET_WORTH = 240_000;
-
 const monthOptions = MONTH_LABELS;
+
+const isMappingRequiredDetail = (detail: unknown): detail is MappingRequiredDetail => {
+  if (!detail || typeof detail !== "object") return false;
+  const candidate = detail as Partial<MappingRequiredDetail>;
+  return candidate.code === "column_mapping_required" && Array.isArray(candidate.setups);
+};
+
+const buildInitialColumnMappings = (setups: ColumnMappingSetup[]): Record<string, Record<string, string>> => {
+  const next: Record<string, Record<string, string>> = {};
+  setups.forEach((setup) => {
+    next[setup.signature] = { ...setup.mapping };
+    setup.fields.forEach((field) => {
+      if (!(field.field in next[setup.signature])) {
+        next[setup.signature][field.field] = field.current_column ?? "";
+      }
+    });
+  });
+  return next;
+};
 
 const buildBudgetRows = (
   entries: MonthlyCategorySummary[],
   type: "income" | "expense",
-  budgetOverrides: Record<string, number>
+  persistedBudgets: Record<string, CategoryBudgetRow>
 ): BudgetRow[] => {
-  const fallback = type === "income" ? 2_000 : 400;
   return entries
     .map((entry) => {
       const actual = Math.abs(entry.amount_sum);
-      const budget =
-        budgetOverrides[entry.category_id] ??
-        CATEGORY_BUDGETS[entry.category_id] ??
-        fallback;
-      const difference =
-        type === "income" ? actual - budget : budget - actual;
-      const completion = budget === 0 ? 0 : actual / budget;
+      const persistedBudget = persistedBudgets[entry.category_id];
+      const budget = persistedBudget ? persistedBudget.budget : null;
+      const difference = budget === null
+        ? null
+        : type === "income"
+          ? actual - budget
+          : budget - actual;
+      const completion = budget && budget > 0 ? actual / budget : null;
       return {
         category_id: entry.category_id,
         label: entry.label,
@@ -216,60 +180,83 @@ const buildBudgetRows = (
 };
 
 const App: React.FC = () => {
-  const [files, setFiles] = useState<File[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<CleanResponse | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [syncLoading, setSyncLoading] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [showUploadModal, setShowUploadModal] = useState(false);
+  const {
+    categories,
+    loading: categoryListLoading,
+    error: categoryListError,
+    handleCreateCategory,
+    handleUpdateCategory,
+    handleDeleteCategory,
+  } = useCategories(API_BASE_URL);
+
+  const {
+    savingsObjectives,
+    refreshSavingsObjectives,
+    handleCreateObjective,
+    handleDeleteObjective,
+    handleAddObjectiveContribution,
+  } = useSavingsObjectives(API_BASE_URL);
 
   const now = new Date();
   const [summaryYear, setSummaryYear] = useState(now.getFullYear());
   const [summaryMonth, setSummaryMonth] = useState(now.getMonth() + 1);
-  const [summaryLoading, setSummaryLoading] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [summaryData, setSummaryData] = useState<MonthlySummary | null>(null);
-  const [categories, setCategories] = useState<CategoryInfo[]>([]);
-  const [categoryListError, setCategoryListError] = useState<string | null>(null);
-  const [categoryBudgets, setCategoryBudgets] = useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") {
-      return {};
-    }
-    try {
-      const stored = window.localStorage.getItem(CATEGORY_BUDGETS_STORAGE_KEY);
-      return stored ? (JSON.parse(stored) as Record<string, number>) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [categoryListLoading, setCategoryListLoading] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<MonthlyCategorySummary | null>(
-    null
-  );
-  const [categoryMerchants, setCategoryMerchants] = useState<CategoryMerchant[]>([]);
-  const [categoryMerchantsLoading, setCategoryMerchantsLoading] = useState(false);
-  const [categoryMerchantsError, setCategoryMerchantsError] = useState<string | null>(null);
-  const [categoryTransactions, setCategoryTransactions] = useState<CategoryTransaction[]>([]);
-  const [categoryTransactionsLoading, setCategoryTransactionsLoading] = useState(false);
-  const [categoryTransactionsError, setCategoryTransactionsError] = useState<string | null>(
-    null
-  );
-  const [reassignSelections, setReassignSelections] = useState<Record<string, string>>({});
-  const [reassigningMerchant, setReassigningMerchant] = useState<string | null>(null);
-  const [reassignError, setReassignError] = useState<string | null>(null);
-  const [showMerchantRaw, setShowMerchantRaw] = useState(false);
-  const [deletingTransactionId, setDeletingTransactionId] = useState<number | null>(null);
+
+  const {
+    availableYears,
+    summaryError,
+    setSummaryError,
+    summaryData,
+    setSummaryData,
+    appSettings,
+    settingsError,
+    zeroSpendTarget,
+    setZeroSpendTarget,
+    dailyTransactions,
+    dailyTransactionsLoading,
+    dailyTransactionsError,
+    refreshSummaryOnly,
+    handleSavePaydayDay,
+    handleCalendarDateSelect,
+    closeDailyTransactions,
+  } = useMonthlySummary(API_BASE_URL, summaryYear, summaryMonth);
+  // Mantiene il contenuto del giorno visibile mentre il modale si chiude.
+  const shownDaily = useRetainedValue(dailyTransactions);
+
+  const {
+    monthlyBudgets,
+    refreshMonthlyBudgets,
+    handleSetCategoryBudget,
+    handleCreateBudgetCutPlan,
+    handleApplyBudgetCutPlan,
+  } = useMonthlyBudgets(API_BASE_URL, summaryYear, summaryMonth);
+
+  const {
+    recurringExpenses,
+    fixedVariableBreakdown,
+    refreshRecurring,
+    handleSaveRecurringRule,
+  } = useRecurringRules(API_BASE_URL, summaryYear, summaryMonth);
+
+  const [files, setFiles] = useState<File[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<CleanResponse | null>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [columnMappingSetups, setColumnMappingSetups] = useState<ColumnMappingSetup[]>([]);
+  const [columnMappings, setColumnMappings] = useState<Record<string, Record<string, string>>>({});
+
   const [activeNav, setActiveNav] = useState("Dashboard");
-  const [trendType, setTrendType] = useState<"income" | "expense">("expense");
-  const [selectedTransactionIds, setSelectedTransactionIds] = useState<number[]>([]);
-  const [bulkCategoryId, setBulkCategoryId] = useState("");
-  const [bulkUpdating, setBulkUpdating] = useState(false);
-  const [bulkError, setBulkError] = useState<string | null>(null);
-  const [zeroSpendTarget, setZeroSpendTarget] = useState<number | null>(null);
-  const detailRef = useRef<HTMLDivElement | null>(null);
-  const [allTransactionsMode, setAllTransactionsMode] = useState(false);
+  const [moneyCoachPanelsError, setMoneyCoachPanelsError] = useState<string | null>(null);
+  const [showObjectiveModal, setShowObjectiveModal] = useState(false);
+  const [dashboardObjectiveDraft, setDashboardObjectiveDraft] = useState({
+    name: "",
+    target_amount: "",
+    end_date: "",
+    account_keyword: "",
+  });
+  const [dashboardObjectiveSaving, setDashboardObjectiveSaving] = useState(false);
+  const [dashboardObjectiveError, setDashboardObjectiveError] = useState<string | null>(null);
+  const [transactionsInitialCategoryId, setTransactionsInitialCategoryId] = useState<string | null>(null);
 
   const scrollToSection = (navItem: string) => {
     const targetId = SECTION_ANCHORS[navItem];
@@ -288,6 +275,8 @@ const App: React.FC = () => {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) {
       setError(null);
+      setColumnMappingSetups([]);
+      setColumnMappings({});
       setFiles(Array.from(event.target.files));
       event.target.value = "";
     }
@@ -300,6 +289,18 @@ const App: React.FC = () => {
   const handleCloseUploadDialog = () => {
     setShowUploadModal(false);
     setFiles([]);
+    setColumnMappingSetups([]);
+    setColumnMappings({});
+  };
+
+  const handleColumnMappingChange = (signature: string, field: string, value: string) => {
+    setColumnMappings((prev) => ({
+      ...prev,
+      [signature]: {
+        ...(prev[signature] ?? {}),
+        [field]: value,
+      },
+    }));
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -317,6 +318,9 @@ const App: React.FC = () => {
     try {
       const formData = new FormData();
       files.forEach((file) => formData.append("files", file));
+      if (columnMappingSetups.length > 0) {
+        formData.append("mappings", JSON.stringify(columnMappings));
+      }
 
       const response = await fetch(CLEAN_API_URL, {
         method: "POST",
@@ -327,11 +331,19 @@ const App: React.FC = () => {
         const payload = await response
           .json()
           .catch(() => ({ detail: "Errore sconosciuto" }));
+        if (response.status === 409 && isMappingRequiredDetail(payload.detail)) {
+          setColumnMappingSetups(payload.detail.setups);
+          setColumnMappings(buildInitialColumnMappings(payload.detail.setups));
+          setError(payload.detail.message);
+          return;
+        }
         throw new Error(payload.detail || "Impossibile pulire i file.");
       }
 
       const json: CleanResponse = await response.json();
       setData(json);
+      setColumnMappingSetups([]);
+      setColumnMappings({});
       try {
         await refreshSummaryData();
       } catch (summaryErr) {
@@ -344,537 +356,160 @@ const App: React.FC = () => {
     }
   };
 
-  const fetchMonthlySummary = useCallback(async (): Promise<MonthlySummary> => {
-    const response = await fetch(
-      `${API_BASE_URL}/summary/monthly?year=${summaryYear}&month=${summaryMonth}`
-    );
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({ detail: "Errore" }));
-      throw new Error(payload.detail || "Impossibile caricare il riepilogo");
-    }
-    return (await response.json()) as MonthlySummary;
-  }, [summaryMonth, summaryYear]);
-
-  const fetchZeroSpendGoal = useCallback(async (): Promise<number | null> => {
-    const response = await fetch(
-      `${API_BASE_URL}/behavior/goals/zero-spend?year=${summaryYear}&month=${summaryMonth}`
-    );
-    if (!response.ok) {
-      return null;
-    }
-    const payload = (await response.json()) as ZeroSpendGoal;
-    const value = payload?.zero_spend_days_target;
-    return typeof value === "number" ? value : null;
-  }, [summaryMonth, summaryYear]);
-
   const refreshSummaryData = useCallback(async () => {
-    const [summary, goal] = await Promise.all([
-      fetchMonthlySummary(),
-      fetchZeroSpendGoal().catch(() => null),
+    const [summary, budgets, recurring, objectives] = await Promise.all([
+      refreshSummaryOnly(),
+      refreshMonthlyBudgets().catch((err) => {
+        setMoneyCoachPanelsError((err as Error).message);
+        return [] as CategoryBudgetRow[];
+      }),
+      refreshRecurring().catch((err) => {
+        setMoneyCoachPanelsError((err as Error).message);
+        return { recurring: [] as RecurringExpenseCandidate[], breakdown: null };
+      }),
+      refreshSavingsObjectives().catch((err) => {
+        setMoneyCoachPanelsError((err as Error).message);
+        return [] as SavingsObjective[];
+      }),
     ]);
-    setSummaryData(summary);
-    setZeroSpendTarget(goal);
-    return summary;
-  }, [fetchMonthlySummary, fetchZeroSpendGoal]);
-
-  const refreshCategories = useCallback(async () => {
-    setCategoryListLoading(true);
-    try {
-      const payload = await fetchCategories(API_BASE_URL);
-      setCategories(payload);
-      setCategoryListError(null);
-      return payload;
-    } catch (err) {
-      const message =
-        (err as Error).message || "Impossibile caricare le categorie";
-      setCategoryListError(message);
-      throw err;
-    } finally {
-      setCategoryListLoading(false);
+    if (budgets.length || recurring.recurring.length || objectives.length) {
+      setMoneyCoachPanelsError(null);
     }
-  }, [API_BASE_URL]);
+    return summary;
+  }, [refreshSummaryOnly, refreshMonthlyBudgets, refreshRecurring, refreshSavingsObjectives]);
 
-  const handleSetCategoryBudget = useCallback((categoryId: string, budget: number | null) => {
-    setCategoryBudgets((prev) => {
-      const next = { ...prev };
-      if (budget === null) {
-        delete next[categoryId];
-      } else {
-        next[categoryId] = budget;
+  const {
+    selectedCategory,
+    categoryMerchants,
+    categoryMerchantsLoading,
+    categoryMerchantsError,
+    reassignSelections,
+    reassigningMerchant,
+    reassignError,
+    handleCategorySelect,
+    handleReassignSelectionChange,
+    handleReassign,
+    resetSelection: resetCategorySelection,
+  } = useCategoryMerchants(API_BASE_URL, summaryYear, summaryMonth, refreshSummaryData);
+
+  const handleDashboardObjectiveSubmit = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const name = dashboardObjectiveDraft.name.trim();
+      const target = Number(dashboardObjectiveDraft.target_amount);
+      if (!name || !Number.isFinite(target) || target <= 0) {
+        setDashboardObjectiveError("Inserisci nome e importo target valido.");
+        return;
       }
-      return next;
-    });
-  }, []);
-
-  const handleCreateCategory = useCallback(
-    async (label: string) => {
-      setCategoryListError(null);
+      setDashboardObjectiveSaving(true);
+      setDashboardObjectiveError(null);
       try {
-        await createCategory(API_BASE_URL, label);
-        await refreshCategories();
+        await handleCreateObjective({
+          name,
+          target_amount: target,
+          start_date: null,
+          end_date: dashboardObjectiveDraft.end_date || null,
+          account_keyword: dashboardObjectiveDraft.account_keyword.trim() || null,
+        });
+        setDashboardObjectiveDraft({
+          name: "",
+          target_amount: "",
+          end_date: "",
+          account_keyword: "",
+        });
+        setShowObjectiveModal(false);
       } catch (err) {
-        const message =
-          (err as Error).message || "Impossibile creare la categoria";
-        setCategoryListError(message);
-        throw err;
+        setDashboardObjectiveError((err as Error).message || "Impossibile creare l’obiettivo.");
+      } finally {
+        setDashboardObjectiveSaving(false);
       }
     },
-    [API_BASE_URL, refreshCategories]
+    [dashboardObjectiveDraft, handleCreateObjective]
   );
 
-  const handleUpdateCategory = useCallback(
-    async (categoryId: string, label: string) => {
-      setCategoryListError(null);
-      try {
-        await updateCategory(API_BASE_URL, categoryId, label);
-        await refreshCategories();
-      } catch (err) {
-        const message =
-          (err as Error).message || "Impossibile aggiornare la categoria";
-        setCategoryListError(message);
-        throw err;
-      }
-    },
-    [API_BASE_URL, refreshCategories]
-  );
-
-  const handleDeleteCategory = useCallback(
-    async (categoryId: string) => {
-      setCategoryListError(null);
-      try {
-        await deleteCategory(API_BASE_URL, categoryId);
-        await refreshCategories();
-      } catch (err) {
-        const message =
-          (err as Error).message || "Impossibile eliminare la categoria";
-        setCategoryListError(message);
-        throw err;
-      }
-    },
-    [API_BASE_URL, refreshCategories]
-  );
+  const closeObjectiveModal = () => {
+    if (dashboardObjectiveSaving) return;
+    setShowObjectiveModal(false);
+    setDashboardObjectiveError(null);
+  };
 
   const handleSummaryLoad = useCallback(async () => {
     setSummaryError(null);
-    setSummaryLoading(true);
     setZeroSpendTarget(null);
-    setSelectedCategory(null);
-    setCategoryMerchants([]);
-    setCategoryMerchantsError(null);
-    setCategoryTransactions([]);
-    setCategoryTransactionsError(null);
+    resetCategorySelection();
     try {
       await refreshSummaryData();
     } catch (err) {
       setSummaryError((err as Error).message);
       setSummaryData(null);
       setZeroSpendTarget(null);
-    } finally {
-      setSummaryLoading(false);
     }
-  }, [refreshSummaryData]);
-
-  const refreshSyncStatus = useCallback(async () => {
-    setSyncError(null);
-    try {
-      const status = await fetchSyncStatus(API_BASE_URL);
-      setSyncStatus(status);
-    } catch (err) {
-      setSyncError((err as Error).message);
+  }, [refreshSummaryData, resetCategorySelection, setSummaryData, setSummaryError, setZeroSpendTarget]);
+  useEffect(() => {
+    if (availableYears.length && !availableYears.includes(summaryYear)) {
+      setSummaryYear(availableYears[0]);
     }
-  }, []);
-
-  const handleRunSync = useCallback(async () => {
-    setSyncLoading(true);
-    setSyncError(null);
-    setSyncStatus((prev) => ({
-      last_sync_ts: prev?.last_sync_ts ?? null,
-      last_sync_status: "running",
-      last_sync_message: "Sync in corso...",
-    }));
-    try {
-      await runSync(API_BASE_URL);
-    } catch (err) {
-      setSyncError((err as Error).message);
-    } finally {
-      setSyncLoading(false);
-      window.setTimeout(() => {
-        void refreshSyncStatus();
-      }, 1200);
-    }
-  }, [refreshSyncStatus]);
-
-  const fetchCategoryMerchantsData = useCallback(
-    async (categoryId: string) => {
-      const response = await fetch(
-        `${API_BASE_URL}/summary/monthly/category-merchants?year=${summaryYear}&month=${summaryMonth}&category_id=${categoryId}`
-      );
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({ detail: "Errore" }));
-        throw new Error(
-          payload.detail || "Impossibile caricare i merchant della categoria"
-        );
-      }
-      return (await response.json()) as CategoryMerchantsResponse;
-    },
-    [summaryMonth, summaryYear]
-  );
-
-  const fetchCategoryTransactionsData = useCallback(
-    async (categoryId: string) => {
-      const response = await fetch(
-        `${API_BASE_URL}/summary/monthly/category-transactions?year=${summaryYear}&month=${summaryMonth}&category_id=${categoryId}`
-      );
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({ detail: "Errore" }));
-        throw new Error(
-          payload.detail || "Impossibile caricare le transazioni della categoria"
-        );
-      }
-      return (await response.json()) as CategoryTransactionsResponse;
-    },
-    [summaryMonth, summaryYear]
-  );
-
-  const loadCategoryMerchants = useCallback(
-    async (categoryId: string) => {
-      setCategoryMerchantsError(null);
-      setCategoryMerchants([]);
-      setCategoryMerchantsLoading(true);
-      try {
-        const result = await fetchCategoryMerchantsData(categoryId);
-        setCategoryMerchants(result.merchants);
-      } catch (err) {
-        setCategoryMerchantsError((err as Error).message);
-      } finally {
-        setCategoryMerchantsLoading(false);
-      }
-    },
-    [fetchCategoryMerchantsData]
-  );
-
-  const loadCategoryTransactions = useCallback(
-    async (categoryId: string) => {
-      setAllTransactionsMode(false);
-      setCategoryTransactionsError(null);
-      setCategoryTransactions([]);
-      setCategoryTransactionsLoading(true);
-      try {
-        const result = await fetchCategoryTransactionsData(categoryId);
-        setCategoryTransactions(result.transactions);
-      } catch (err) {
-        setCategoryTransactionsError((err as Error).message);
-      } finally {
-        setCategoryTransactionsLoading(false);
-      }
-    },
-    [fetchCategoryTransactionsData]
-  );
-
-  const loadAllMonthlyTransactions = useCallback(async () => {
-    setSelectedCategory(null);
-    setAllTransactionsMode(true);
-    setShowMerchantRaw(false);
-    setCategoryTransactionsError(null);
-    setCategoryTransactions([]);
-    setCategoryTransactionsLoading(true);
-    try {
-      if (!summaryData) {
-        throw new Error("Nessun riepilogo disponibile per le transazioni del mese.");
-      }
-      const categoriesToFetch = summaryData.by_category.map((item) => item.category_id);
-      const results = await Promise.all(
-        categoriesToFetch.map((categoryId) => fetchCategoryTransactionsData(categoryId))
-      );
-      const combined = results.flatMap((res) => res.transactions);
-      combined.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-      setCategoryTransactions(combined);
-    } catch (err) {
-      setCategoryTransactionsError((err as Error).message);
-    } finally {
-      setCategoryTransactionsLoading(false);
-    }
-  }, [fetchCategoryTransactionsData, summaryData]);
-
-  const handleCategorySelect = useCallback(
-    (category: MonthlyCategorySummary) => {
-      setSelectedCategory(category);
-      setShowMerchantRaw(false);
-      void loadCategoryMerchants(category.category_id);
-      void loadCategoryTransactions(category.category_id);
-    },
-    [loadCategoryMerchants, loadCategoryTransactions]
-  );
-
-  const handleReassignSelectionChange = (merchant: string, categoryId: string) => {
-    setReassignSelections((prev) => ({ ...prev, [merchant]: categoryId }));
-  };
-
-  const handleReassign = async (merchant: string) => {
-    const nextCategory = reassignSelections[merchant];
-    if (!nextCategory) {
-      return;
-    }
-    setReassignError(null);
-    setReassigningMerchant(merchant);
-    try {
-      const response = await fetch(`${API_BASE_URL}/merchants/reassign`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          merchant_clean: merchant,
-          category_id: nextCategory,
-        }),
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({ detail: "Errore" }));
-        throw new Error(payload.detail || "Impossibile riassegnare il merchant");
-      }
-      setCategoryMerchants((prev) =>
-        prev.filter((merchantRow) => merchantRow.merchant_clean !== merchant)
-      );
-      setCategoryTransactions((prev) =>
-        prev.filter((transaction) => transaction.merchant_clean !== merchant)
-      );
-      setReassignSelections((prev) => {
-        const next = { ...prev };
-        delete next[merchant];
-        return next;
-      });
-      await Promise.all([
-        selectedCategory ? loadCategoryMerchants(selectedCategory.category_id) : Promise.resolve(),
-        selectedCategory
-          ? loadCategoryTransactions(selectedCategory.category_id)
-          : Promise.resolve(),
-        refreshSummaryData(),
-      ]);
-    } catch (err) {
-      setReassignError((err as Error).message);
-    } finally {
-      setReassigningMerchant(null);
-    }
-  };
-
-  const handleDeleteTransaction = async (transactionId: number) => {
-    if (!selectedCategory) return;
-    setCategoryTransactionsError(null);
-    setDeletingTransactionId(transactionId);
-    try {
-      const response = await fetch(`${API_BASE_URL}/transactions/${transactionId}`, {
-        method: "DELETE",
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({ detail: "Errore" }));
-        throw new Error(payload.detail || "Impossibile eliminare la transazione");
-      }
-      await Promise.all([
-        loadCategoryTransactions(selectedCategory.category_id),
-        refreshSummaryData(),
-      ]);
-    } catch (err) {
-      setCategoryTransactionsError((err as Error).message);
-    } finally {
-      setDeletingTransactionId(null);
-    }
-  };
-
-  const toggleTransactionSelection = (transactionId: number, selected: boolean) => {
-    setSelectedTransactionIds((prev) => {
-      const next = new Set(prev);
-      if (selected) {
-        next.add(transactionId);
-      } else {
-        next.delete(transactionId);
-      }
-      return Array.from(next);
-    });
-  };
-
-  const handleSelectAllTransactions = (selected: boolean) => {
-    if (!categoryTransactions.length) {
-      setSelectedTransactionIds([]);
-      return;
-    }
-    if (selected) {
-      setSelectedTransactionIds(categoryTransactions.map((tx) => tx.id));
-    } else {
-      setSelectedTransactionIds([]);
-    }
-  };
-
-  const clearTransactionSelection = () => {
-    setSelectedTransactionIds([]);
-    setBulkCategoryId("");
-    setBulkError(null);
-  };
-
-  const handleBulkCategoryUpdate = async () => {
-    if (!selectedCategory) return;
-    if (!bulkCategoryId || !selectedTransactionIds.length) {
-      setBulkError("Seleziona almeno una transazione e una categoria.");
-      return;
-    }
-    setBulkUpdating(true);
-    setBulkError(null);
-    try {
-      await bulkUpdateTransactionCategory(API_BASE_URL, selectedTransactionIds, bulkCategoryId);
-      clearTransactionSelection();
-      await Promise.all([
-        loadCategoryTransactions(selectedCategory.category_id),
-        loadCategoryMerchants(selectedCategory.category_id),
-        refreshSummaryData(),
-      ]);
-    } catch (err) {
-      setBulkError((err as Error).message);
-    } finally {
-      setBulkUpdating(false);
-    }
-  };
+  }, [availableYears, summaryYear]);
 
   useEffect(() => {
     void handleSummaryLoad();
   }, [handleSummaryLoad]);
 
-  useEffect(() => {
-    void refreshCategories();
-  }, [refreshCategories]);
-
-  useEffect(() => {
-    void refreshSyncStatus();
-    void handleRunSync();
-  }, [refreshSyncStatus, handleRunSync]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    window.localStorage.setItem(
-      CATEGORY_BUDGETS_STORAGE_KEY,
-      JSON.stringify(categoryBudgets)
-    );
-  }, [categoryBudgets]);
-
-  useEffect(() => {
-    if (selectedCategory && detailRef.current) {
-      detailRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [selectedCategory]);
-
-  useEffect(() => {
-    setSelectedTransactionIds((prev) =>
-      prev.filter((txId) => categoryTransactions.some((tx) => tx.id === txId))
-    );
-  }, [categoryTransactions]);
-
-  useEffect(() => {
-    setSelectedTransactionIds([]);
-    setBulkCategoryId("");
-    setBulkError(null);
-  }, [selectedCategory?.category_id]);
-
-  const monthName = useMemo(
-    () =>
-      new Date(summaryYear, summaryMonth - 1).toLocaleString("it-IT", {
-        month: "long",
-      }),
-    [summaryMonth, summaryYear]
-  );
-
-  const syncStatusLabel = useMemo(() => {
-    if (!syncStatus?.last_sync_ts) {
-      return "Mai";
-    }
-    const parsed = new Date(syncStatus.last_sync_ts);
-    if (Number.isNaN(parsed.getTime())) {
-      return syncStatus.last_sync_ts;
-    }
-    return parsed.toLocaleString("it-IT");
-  }, [syncStatus]);
+  const monthlyBudgetByCategory = useMemo(() => {
+    const map: Record<string, CategoryBudgetRow> = {};
+    monthlyBudgets.forEach((budget) => {
+      map[budget.category_id] = budget;
+    });
+    return map;
+  }, [monthlyBudgets]);
 
   const incomeBudgetRows = useMemo(() => {
     if (!summaryData) return [] as BudgetRow[];
     const entries = summaryData.by_category.filter((item) => item.amount_sum > 0);
-    return buildBudgetRows(entries, "income", categoryBudgets);
-  }, [summaryData, categoryBudgets]);
+    return buildBudgetRows(entries, "income", monthlyBudgetByCategory);
+  }, [summaryData, monthlyBudgetByCategory]);
 
   const expenseBudgetRows = useMemo(() => {
     if (!summaryData) return [] as BudgetRow[];
     const entries = summaryData.by_category.filter((item) => item.amount_sum < 0);
-    return buildBudgetRows(entries, "expense", categoryBudgets);
-  }, [summaryData, categoryBudgets]);
+    return buildBudgetRows(entries, "expense", monthlyBudgetByCategory);
+  }, [summaryData, monthlyBudgetByCategory]);
 
   const totalIncome = summaryData?.total_income ?? 0;
   const totalExpenses = Math.abs(summaryData?.total_expenses ?? 0);
   const netResult = summaryData?.net ?? 0;
-  const totalSavings = Math.max(netResult, 0);
-  const dailyExpenses = summaryData?.daily_expenses ?? [];
-
-  const totalIncomeBudget = incomeBudgetRows.reduce((sum, row) => sum + row.budget, 0);
-  const totalExpenseBudget = expenseBudgetRows.reduce((sum, row) => sum + row.budget, 0);
-
-
-  const topMerchants = summaryData?.top_merchants ?? [];
-  const overviewMerchants = useMemo(
-    () =>
-      topMerchants.map((merchant) => ({
-        name: merchant.merchant_clean || "—",
-        totalAmount: Math.abs(merchant.total_spent),
-        transactionCount: merchant.transactions_count,
-      })),
-    [topMerchants]
-  );
-  const categoryBreakdownRows = summaryData?.by_category ?? [];
-  const expenseCategoryVolume = useMemo(
-    () =>
-      categoryBreakdownRows.reduce(
-        (sum, row) => sum + (row.amount_sum < 0 ? Math.abs(row.amount_sum) : 0),
-        0
-      ),
-    [categoryBreakdownRows]
-  );
-  const expenseCategoryHighlights = useMemo(
-    () =>
-      categoryBreakdownRows
-        .filter((row) => row.amount_sum < 0)
-        .map((row) => {
-          const actual = Math.abs(row.amount_sum);
-          const budgetRow = expenseBudgetRows.find(
-            (budget) => budget.category_id === row.category_id
-          );
-          return {
-            id: row.category_id,
-            name: row.label,
-            typeLabel: "Spese",
-            total: actual,
-            share: expenseCategoryVolume > 0 ? actual / expenseCategoryVolume : 0,
-            budget: budgetRow?.budget,
-          };
-        })
-        .sort((a, b) => b.total - a.total)
-        .slice(0, 3),
-    [categoryBreakdownRows, expenseBudgetRows, expenseCategoryVolume]
-  );
-  const selectedTransactionSet = useMemo(
-    () => new Set(selectedTransactionIds),
-    [selectedTransactionIds]
-  );
+  const recurringTotal = recurringExpenses.reduce((sum, item) => sum + item.monthly_equivalent, 0);
+  const fixedExpected = fixedVariableBreakdown?.fixed_expected ?? recurringTotal;
+  const fixedPaid = fixedVariableBreakdown?.fixed_paid ?? 0;
+  const variableSpent = fixedVariableBreakdown?.variable_spent ?? Math.max(totalExpenses - fixedPaid, 0);
+  const unpaidFixed = fixedVariableBreakdown?.unpaid_expected ?? Math.max(fixedExpected - fixedPaid, 0);
+  const topBudgetAlerts = monthlyBudgets
+    .filter((row) => row.status !== "on_track")
+    .sort((a, b) => b.completion - a.completion)
+    .slice(0, 3);
+  const warmBudgetRows = monthlyBudgets
+    .filter((row) => row.status === "on_track")
+    .sort((a, b) => b.completion - a.completion)
+    .slice(0, Math.max(0, 3 - topBudgetAlerts.length));
+  const narrativeBudgetRows = [...topBudgetAlerts, ...warmBudgetRows].slice(0, 3);
+  const primaryObjective = savingsObjectives[0];
+  const objectiveProgress = primaryObjective ? Math.min(Math.max(primaryObjective.completion, 0), 1) : 0;
+  const narrativeTone =
+    topBudgetAlerts.some((row) => row.status === "over")
+      ? "Ci sono budget da sistemare: parti da una categoria, non da tutto il mese."
+      : unpaidFixed > 0
+      ? "Ci sono ancora fissi attesi: tienili separati dalle spese variabili."
+      : netResult < 0
+      ? "Mese in rosso, ma ora fissi e variabili sono più leggibili."
+      : "Mese sotto controllo: mantieni budget e fissi aggiornati.";
+  const paydayInfo = useMemo(() => buildPaydayInfo(appSettings.payday_day), [appSettings.payday_day]);
+  const paydayDots = Array.from({ length: paydayInfo.displayMonthDays });
 
   const unallocatedAmount = summaryData?.by_category.find(
     (row) => row.category_id === "unknown"
   )?.amount_sum;
 
-  const daysInMonth = new Date(summaryYear, summaryMonth, 0).getDate();
-  const today = new Date();
-  const daysElapsed =
-    today.getFullYear() === summaryYear && today.getMonth() + 1 === summaryMonth
-      ? today.getDate()
-      : daysInMonth;
-  const periodCompletion = daysInMonth ? daysElapsed / daysInMonth : 0;
-  const savingsRate = totalIncome === 0 ? 0 : Math.max(0, (totalIncome + (summaryData?.total_expenses ?? 0)) / totalIncome);
   const burnRate = totalIncome === 0 ? 0 : totalExpenses / totalIncome;
-  const spendingDays = summaryData?.spending_days ?? 0;
   const zeroSpendDays = summaryData?.zero_spend_days ?? 0;
   const estimatedSaved = summaryData?.estimated_zero_spend_saving ?? 0;
   const reachedTarget =
@@ -882,19 +517,9 @@ const App: React.FC = () => {
 
   const highlightCards = [
     {
-      label: "Selected period",
-      value: `${monthName} ${summaryYear}`,
-      helper: `Periodo completato ${formatPercentage(periodCompletion)}`,
-    },
-    {
       label: "Income vs Expense",
       value: `${formatCurrency(totalIncome)} / ${formatCurrency(totalExpenses)}`,
       helper: `Burn rate ${formatPercentage(burnRate)}`,
-    },
-    {
-      label: "Savings rate",
-      value: formatPercentage(savingsRate),
-      helper: `${formatCurrency(totalSavings)} accantonati`,
     },
     {
       label: "Zero-spent days",
@@ -910,14 +535,6 @@ const App: React.FC = () => {
     },
   ];
 
-  const trendRows = trendType === "income" ? incomeBudgetRows : expenseBudgetRows;
-  const trendTitle = trendType === "income" ? "Income focus" : "Expense focus";
-
-  const chartLegendForRow = (row: BudgetRow) =>
-    CATEGORY_COLORS[row.category_id] ?? "#cbd5f5";
-
-  const totalNetWorth = BASE_NET_WORTH + (summaryData?.net ?? 0);
-
   const handleBudgetRowClick = (categoryId: string) => {
     if (!summaryData) return;
     const target = summaryData.by_category.find((item) => item.category_id === categoryId);
@@ -925,19 +542,27 @@ const App: React.FC = () => {
       handleCategorySelect(target);
     }
   };
-
-  const trendMax = trendRows.reduce((max, row) => Math.max(max, row.actual), 0);
-
-  const transactionsHelperMessage = allTransactionsMode
-    ? `Mostrate ${categoryTransactions.length} transazioni del mese`
-    : selectedCategory
-    ? `Mostrati ${categoryTransactions.length} movimenti in ${selectedCategory.label}`
-    : "Seleziona una categoria dalle tabelle budget";
-
-  const handleViewAllTransactions = async () => {
-    await loadAllMonthlyTransactions();
-    handleNavClick("Transactions");
+  const handlePreviousMonth = () => {
+    setSummaryMonth((current) => {
+      if (current === 1) {
+        setSummaryYear((yearValue) => yearValue - 1);
+        return 12;
+      }
+      return current - 1;
+    });
   };
+
+  const handleNextMonth = () => {
+    setSummaryMonth((current) => {
+      if (current === 12) {
+        setSummaryYear((yearValue) => yearValue + 1);
+        return 1;
+      }
+      return current + 1;
+    });
+  };
+
+  const dailyNet = summaryData?.daily_net ?? [];
 
   return (
     <div className="app-shell">
@@ -945,21 +570,28 @@ const App: React.FC = () => {
         <div className="brand">
           <div className="logo-dot" />
           <div>
-            <p className="brand-title">Personal Finance HQ</p>
-            <p className="brand-subtitle">Ben tornata, Amy!</p>
+            <p className="brand-title">Personal Finance</p>
+            <p className="brand-subtitle">MoneyCoach style · locale</p>
           </div>
         </div>
         <nav className="nav-tabs">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item}
-              className={`nav-tab${activeNav === item ? " active" : ""}`}
-              type="button"
-              onClick={() => handleNavClick(item)}
-            >
-              {item}
-            </button>
-          ))}
+          {NAV_ITEMS.map((item) => {
+            const meta = NAV_META[item];
+            return (
+              <button
+                key={item}
+                className={`nav-tab${activeNav === item ? " active" : ""}`}
+                type="button"
+                onClick={() => handleNavClick(item)}
+              >
+                <span className="nav-tab__icon">{meta.icon}</span>
+                <span className="nav-tab__text">
+                  <strong>{item}</strong>
+                  <small>{meta.helper}</small>
+                </span>
+              </button>
+            );
+          })}
         </nav>
         <div className="nav-actions">
           <div className="pill success">
@@ -967,52 +599,34 @@ const App: React.FC = () => {
               ? `${formatCurrency(Math.abs(unallocatedAmount))} unallocated`
               : "0 unallocated items"}
           </div>
-          <div className="avatar">A</div>
+          <button type="button" className="nav-quick-add" onClick={handleOpenUploadDialog}>
+            + Importa
+          </button>
+          <div className="avatar">S</div>
         </div>
       </header>
 
-      {showUploadModal && (
-        <div
-          className="modal-overlay"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.4)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 20,
-          }}
-        >
-          <div
-            className="card"
-            style={{
-              width: "min(700px, 90vw)",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              background: "#fff",
-              padding: "20px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "12px",
-              }}
-            >
-              <h3 style={{ margin: 0 }}>Carica estratti</h3>
+      <Modal
+        open={showUploadModal}
+        onClose={handleCloseUploadDialog}
+        sheetClassName="modal-sheet--wide"
+        labelledBy="upload-modal-title"
+      >
+            <header className="daily-transactions-header">
+              <h3 id="upload-modal-title" style={{ margin: 0 }}>Carica estratti</h3>
               <button type="button" className="ghost-button" onClick={handleCloseUploadDialog}>
                 Chiudi
               </button>
-            </div>
+            </header>
             <QuickActionsPanel
               handleFileChange={handleFileChange}
               handleSubmit={handleSubmit}
               files={files}
               loading={loading}
               error={error}
+              columnMappingSetups={columnMappingSetups}
+              columnMappings={columnMappings}
+              onColumnMappingChange={handleColumnMappingChange}
               data={
                 data
                   ? {
@@ -1021,28 +635,143 @@ const App: React.FC = () => {
                     }
                   : null
               }
-              onOpenTransactionsFeed={() => handleNavClick("Transactions")}
-              onNavigateToSettings={() => setActiveNav("Settings")}
             />
-          </div>
-        </div>
-      )}
+      </Modal>
+
+      <Modal open={!!dailyTransactions} onClose={closeDailyTransactions} labelledBy="daily-modal-title">
+        {shownDaily && (
+          <>
+            <header className="daily-transactions-header">
+              <div>
+                <p className="section-label">Transazioni giorno</p>
+                <h3 id="daily-modal-title">{shownDaily.date.split("-").reverse().join("/")}</h3>
+              </div>
+              <button type="button" className="ghost-button" onClick={closeDailyTransactions}>
+                Chiudi
+              </button>
+            </header>
+
+            <div className="daily-transactions-summary">
+              <span><strong>{formatCurrency(shownDaily.total_income)}</strong> entrate</span>
+              <span><strong>{formatCurrency(Math.abs(shownDaily.total_expenses))}</strong> uscite</span>
+              <span className={shownDaily.net >= 0 ? "positive" : "negative"}>
+                <strong>{formatCurrency(shownDaily.net)}</strong> netto
+              </span>
+            </div>
+
+            {dailyTransactionsLoading && <p className="summary-empty">Carico transazioni...</p>}
+            {dailyTransactionsError && <p className="form-error">{dailyTransactionsError}</p>}
+
+            {!dailyTransactionsLoading && !shownDaily.transactions.length && !dailyTransactionsError && (
+              <p className="summary-empty">Nessuna transazione in questa data.</p>
+            )}
+
+            {!!shownDaily.transactions.length && (
+              <div className="daily-transactions-list">
+                {shownDaily.transactions.map((transaction) => {
+                  const isIncome = transaction.transaction_type === "income";
+                  const isExpense = transaction.transaction_type === "expense";
+                  return (
+                    <article key={transaction.id} className="daily-transaction-row">
+                      <div>
+                        <strong>{transaction.merchant_clean || transaction.merchant_raw || "Movimento"}</strong>
+                        <span>
+                          {transaction.category_label} · {transaction.transaction_type}
+                          {transaction.tags.length ? ` · ${transaction.tags.join(", ")}` : ""}
+                        </span>
+                      </div>
+                      <strong className={isIncome ? "positive" : isExpense ? "negative" : "neutral"}>
+                        {formatCurrency(transaction.amount)}
+                      </strong>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={showObjectiveModal}
+        onClose={closeObjectiveModal}
+        sheetClassName="objective-modal-sheet"
+        labelledBy="objective-modal-title"
+      >
+            <header className="daily-transactions-header">
+              <div>
+                <p className="section-label">Nuovo obiettivo</p>
+                <h3 id="objective-modal-title">Imposta dalla dashboard</h3>
+              </div>
+              <button type="button" className="ghost-button" onClick={closeObjectiveModal}>
+                Chiudi
+              </button>
+            </header>
+
+            <form className="objective-modal-form" onSubmit={handleDashboardObjectiveSubmit}>
+              <label>
+                Nome obiettivo
+                <input
+                  type="text"
+                  value={dashboardObjectiveDraft.name}
+                  placeholder="Es. Fondo emergenza"
+                  onChange={(event) =>
+                    setDashboardObjectiveDraft((prev) => ({ ...prev, name: event.target.value }))
+                  }
+                  autoFocus
+                />
+              </label>
+              <label>
+                Importo target
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={dashboardObjectiveDraft.target_amount}
+                  placeholder="Es. 1500"
+                  onChange={(event) =>
+                    setDashboardObjectiveDraft((prev) => ({ ...prev, target_amount: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                Scadenza opzionale
+                <input
+                  type="date"
+                  value={dashboardObjectiveDraft.end_date}
+                  onChange={(event) =>
+                    setDashboardObjectiveDraft((prev) => ({ ...prev, end_date: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                Keyword conto opzionale
+                <input
+                  type="text"
+                  value={dashboardObjectiveDraft.account_keyword}
+                  placeholder="Es. salvadanaio"
+                  onChange={(event) =>
+                    setDashboardObjectiveDraft((prev) => ({ ...prev, account_keyword: event.target.value }))
+                  }
+                />
+              </label>
+              {dashboardObjectiveError && <p className="form-error">{dashboardObjectiveError}</p>}
+              <button type="submit" className="primary-button" disabled={dashboardObjectiveSaving}>
+                {dashboardObjectiveSaving ? "Salvataggio..." : "Salva obiettivo"}
+              </button>
+            </form>
+      </Modal>
 
       <main className="dashboard">
         <DashboardHeader
+          title={activeNav}
           selectedYear={summaryYear}
           selectedMonth={summaryMonth}
+          yearOptions={availableYears}
           monthOptions={monthOptions}
-          isLoading={summaryLoading}
           error={summaryError}
-          syncLoading={syncLoading}
-          syncStatus={syncStatusLabel}
-          syncMessage={syncStatus?.last_sync_message ?? null}
-          syncError={syncError}
           onYearChange={(event) => setSummaryYear(Number(event.target.value))}
           onMonthChange={(event) => setSummaryMonth(Number(event.target.value))}
-          onReload={() => void handleSummaryLoad()}
-          onSync={() => void handleRunSync()}
         />
 
         {activeNav === "Settings" ? (
@@ -1054,202 +783,187 @@ const App: React.FC = () => {
               onCreateCategory={handleCreateCategory}
               onUpdateCategory={handleUpdateCategory}
               onDeleteCategory={handleDeleteCategory}
-              onLoadCategories={refreshCategories}
-              categoryBudgets={categoryBudgets}
+              paydayDay={appSettings.payday_day}
+              settingsError={settingsError}
+              onSavePaydayDay={handleSavePaydayDay}
+            />
+          </section>
+        ) : activeNav === "Pianificazione" ? (
+          <section id="section-planning">
+            <FinancialPlanningPage
+              categories={categories}
+              loading={categoryListLoading}
+              error={categoryListError || moneyCoachPanelsError}
+              year={summaryYear}
+              month={summaryMonth}
+              monthlyBudgets={monthlyBudgets}
+              recurringExpenses={recurringExpenses}
+              fixedVariableBreakdown={fixedVariableBreakdown}
+              savingsObjectives={savingsObjectives}
               onSetCategoryBudget={handleSetCategoryBudget}
+              onCreateObjective={handleCreateObjective}
+              onDeleteObjective={handleDeleteObjective}
+              onAddObjectiveContribution={handleAddObjectiveContribution}
+              onSaveRecurringRule={handleSaveRecurringRule}
+              onCreateBudgetCutPlan={handleCreateBudgetCutPlan}
+              onApplyBudgetCutPlan={handleApplyBudgetCutPlan}
             />
           </section>
         ) : (
           <>
-            <section className="highlight-row">
-              {highlightCards.map((card) => {
-                const statusClass =
-                  card.status === "success" ? " highlight-card--success" : "";
-                return (
-                  <article
-                    key={card.label}
-                    className={`card highlight-card${statusClass}`}
-                  >
-                  <p className="highlight-card__label">{card.label}</p>
-                  <p className="highlight-card__value">{card.value}</p>
-                  <p className="highlight-card__helper">{card.helper}</p>
-                  </article>
-                );
-              })}
-            </section>
-
-            <div className="dashboard-columns">
-              <div className="dashboard-column dashboard-column--primary">
-                {summaryData ? (
-                  <>
-                    <HeroMonthlySummaryCard
-                      periodLabel={`${monthName} ${summaryYear}`}
-                      totalIncome={totalIncome}
-                      incomeBudget={totalIncomeBudget}
-                      totalExpenses={totalExpenses}
-                      expenseBudget={totalExpenseBudget}
-                      netAmount={netResult}
-                      totalNetWorth={totalNetWorth}
-                      dailyExpenses={dailyExpenses}
-                      onViewTransactions={handleViewAllTransactions}
-                    />
-                    <CategoriesOverview
-                      categories={expenseCategoryHighlights}
-                      onViewAllCategories={() => handleNavClick("Budget")}
-                      onCategoryClick={handleBudgetRowClick}
-                    />
-                    <section id="section-trends" className="trend-transactions">
-                      <article className="card trend-panel">
-                        <header>
-                          <div>
-                            <p className="section-label">Trends</p>
-                            <h3>{trendTitle}</h3>
-                          </div>
-                          <div className="trend-toggle">
-                            <button
-                              type="button"
-                              className={trendType === "income" ? "active" : ""}
-                              onClick={() => setTrendType("income")}
-                            >
-                              Income
-                            </button>
-                            <button
-                              type="button"
-                              className={trendType === "expense" ? "active" : ""}
-                              onClick={() => setTrendType("expense")}
-                            >
-                              Expenses
-                            </button>
-                          </div>
-                        </header>
-                        {trendRows.length ? (
-                          <ul className="trend-list">
-                            {trendRows.slice(0, 6).map((row) => (
-                              <li
-                                key={row.category_id}
-                                role="button"
-                                onClick={() => handleBudgetRowClick(row.category_id)}
-                                tabIndex={0}
-                              >
-                                <div className="trend-row">
-                                  <span>{row.label}</span>
-                                  <span>{formatCurrency(row.actual)}</span>
-                                </div>
-                                <div className="trend-bar">
-                                  <div
-                                    className="trend-value"
-                                    style={{
-                                      width: `${trendMax ? (row.actual / trendMax) * 100 : 0}%`,
-                                      backgroundColor: chartLegendForRow(row),
-                                    }}
-                                  />
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p>Nessun trend per il tipo selezionato.</p>
-                        )}
-                      </article>
-                    </section>
-                    <TopMerchantsCard
-                      merchants={overviewMerchants}
-                      onOpenTransactions={() => handleNavClick("Transactions")}
-                    />
-                  </>
-                ) : (
-                  <p className="summary-empty">Carica un riepilogo per mostrare le metriche mensili.</p>
-                )}
-
-                <section id="section-budget" className="budget-grid">
-                  <article className="card budget-table">
-                    <header>
-                      <div>
-                        <p className="section-label">Budget</p>
-                        <h2>Entrate</h2>
+            {activeNav === "Dashboard" && (
+              <section className="dashboard-glance" aria-label="Colpo d'occhio mese selezionato">
+                <section className="narrative-dashboard" id="section-narrative">
+                  <article className="payday-card" aria-label="Giorno di paga">
+                    <div className="payday-copy">
+                      <p className="payday-title">Giorno di Paga</p>
+                      <strong className="payday-date">{formatPaydayDate(paydayInfo.payday)}</strong>
+                      <div className="payday-dots" aria-hidden="true">
+                        {paydayDots.map((_, index) => (
+                          <span
+                            key={index}
+                            className={
+                              index >= paydayInfo.todayDay - 1 &&
+                              index < paydayInfo.todayDay - 1 + paydayInfo.daysRemaining
+                                ? "active"
+                                : ""
+                            }
+                          />
+                        ))}
                       </div>
-                      <span>{incomeBudgetRows.length} categorie</span>
-                    </header>
-                    {summaryData ? (
-                      <table>
-                        <thead>
-                          <tr>
-                          <th>Categoria</th>
-                          <th>Budget</th>
-                          <th>Actual</th>
-                          <th>Difference</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {incomeBudgetRows.map((row) => (
-                          <tr
-                              key={row.category_id}
-                              className={
-                                selectedCategory?.category_id === row.category_id ? "selected" : ""
-                              }
-                              onClick={() => handleBudgetRowClick(row.category_id)}
-                            >
-                              <td>{row.label}</td>
-                              <td>{formatCurrency(row.budget)}</td>
-                              <td>{formatCurrency(row.actual)}</td>
-                              <td className={row.difference < 0 ? "negative" : "positive"}>
-                                {formatCurrency(row.difference)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                    </div>
+                    <div className="payday-ring" style={{ "--payday-progress": `${Math.max(8, Math.min(100, ((31 - paydayInfo.daysRemaining) / 31) * 100))}%` } as React.CSSProperties}>
+                      <div>
+                        <strong>{paydayInfo.daysRemaining}</strong>
+                        <span>{paydayInfo.daysRemaining === 1 ? "GIORNO" : "GIORNI"}</span>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article className="narrative-hero-card narrative-hero-card--month">
+                    <p className="section-label">Questo mese</p>
+                    <h2>{netResult >= 0 ? "Stai chiudendo in positivo" : "Mese da tenere d’occhio"}</h2>
+                    <p>{narrativeTone}</p>
+                    <div className="narrative-mini-grid">
+                      <span><strong>{formatCurrency(netResult)}</strong> netto</span>
+                      <span><strong>{formatCurrency(variableSpent)}</strong> variabili</span>
+                      <span><strong>{formatCurrency(fixedExpected)}</strong> fissi/mese</span>
+                    </div>
+                  </article>
+
+                  <article className="narrative-card narrative-card--fixed">
+                    <div className="narrative-card__topline">
+                      <span>Fissi del mese</span>
+                      <strong>{formatCurrency(fixedExpected)}</strong>
+                    </div>
+                    <div className="moneycoach-meter" aria-hidden>
+                      <span style={{ width: `${Math.min(fixedExpected > 0 ? fixedPaid / fixedExpected : 0, 1) * 100}%` }} />
+                    </div>
+                    <p>{formatCurrency(fixedPaid)} già pagati · {formatCurrency(unpaidFixed)} ancora attesi.</p>
+                  </article>
+
+                  <article className="narrative-card narrative-card--budget">
+                    <div className="narrative-card__topline">
+                      <span>Budget caldi</span>
+                      <strong>{narrativeBudgetRows.length || "—"}</strong>
+                    </div>
+                    {narrativeBudgetRows.length ? (
+                      <ul className="narrative-list">
+                        {narrativeBudgetRows.map((row) => (
+                          <li key={row.category_id}>
+                            <span>{row.label}</span>
+                            <strong>{formatPercentage(row.completion, 0)}</strong>
+                          </li>
+                        ))}
+                      </ul>
                     ) : (
-                      <p>Carica un riepilogo per vedere i dati.</p>
+                      <p>Nessun budget critico.</p>
                     )}
                   </article>
 
-                  <article className="card budget-table">
-                    <header>
-                      <div>
-                        <p className="section-label">Budget</p>
-                        <h2>Spese</h2>
-                      </div>
-                      <span>{expenseBudgetRows.length} categorie</span>
-                    </header>
-                    {summaryData ? (
-                      <table>
-                        <thead>
-                          <tr>
-                          <th>Categoria</th>
-                          <th>Budget</th>
-                          <th>Actual</th>
-                          <th>Difference</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {expenseBudgetRows.map((row) => (
-                          <tr
-                              key={row.category_id}
-                              className={
-                                selectedCategory?.category_id === row.category_id ? "selected" : ""
-                              }
-                              onClick={() => handleBudgetRowClick(row.category_id)}
-                            >
-                              <td>{row.label}</td>
-                              <td>{formatCurrency(row.budget)}</td>
-                              <td>{formatCurrency(row.actual)}</td>
-                              <td className={row.difference < 0 ? "negative" : "positive"}>
-                                {formatCurrency(row.difference)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                  <article className="narrative-card narrative-card--goal">
+                    <div className="narrative-card__topline">
+                      <span>Obiettivo</span>
+                      <strong>{primaryObjective ? formatPercentage(objectiveProgress, 0) : "—"}</strong>
+                    </div>
+                    {primaryObjective ? (
+                      <>
+                        <p>{primaryObjective.name}</p>
+                        <div className="moneycoach-meter" aria-hidden>
+                          <span style={{ width: `${objectiveProgress * 100}%` }} />
+                        </div>
+                        <small>Mancano {formatCurrency(primaryObjective.remaining_amount)}</small>
+                      </>
                     ) : (
-                      <p>Carica un riepilogo per vedere i dati.</p>
+                      <p>Aggiungi un obiettivo in Pianificazione.</p>
                     )}
+                    <button
+                      type="button"
+                      className="goal-add-button"
+                      aria-label="Aggiungi obiettivo"
+                      onClick={() => setShowObjectiveModal(true)}
+                    >
+                      +
+                    </button>
                   </article>
                 </section>
 
-              </div>
+                <section className="highlight-row dashboard-top-grid">
+                  {summaryData && (
+                    <MonthlyNetCalendar
+                      year={summaryYear}
+                      month={summaryMonth}
+                      dailyNet={dailyNet}
+                      onPreviousMonth={handlePreviousMonth}
+                      onNextMonth={handleNextMonth}
+                      onSelectDate={handleCalendarDateSelect}
+                    />
+                  )}
+                  {highlightCards.map((card) => {
+                    const statusClass =
+                      card.status === "success" ? " highlight-card--success" : "";
+                    return (
+                      <article
+                        key={card.label}
+                        className={`card highlight-card${statusClass}`}
+                      >
+                        <p className="highlight-card__label">{card.label}</p>
+                        <p className="highlight-card__value">{card.value}</p>
+                        <p className="highlight-card__helper">{card.helper}</p>
+                      </article>
+                    );
+                  })}
+                </section>
 
-              <section id="section-behavior-insights">
+
+
+                {moneyCoachPanelsError && (
+                  <p className="form-error">MoneyCoach panels: {moneyCoachPanelsError}</p>
+                )}
+              </section>
+            )}
+
+            {activeNav === "Budget" && (
+              <BudgetPage
+                apiBaseUrl={API_BASE_URL}
+                year={summaryYear}
+                month={summaryMonth}
+                incomeRows={incomeBudgetRows}
+                expenseRows={expenseBudgetRows}
+                selectedCategory={selectedCategory}
+                merchants={categoryMerchants}
+                merchantsLoading={categoryMerchantsLoading}
+                merchantsError={categoryMerchantsError}
+                onSelectCategory={handleBudgetRowClick}
+                onOpenTransactions={(categoryId) => {
+                  setTransactionsInitialCategoryId(categoryId);
+                  handleBudgetRowClick(categoryId);
+                  handleNavClick("Transactions");
+                }}
+              />
+            )}
+            {activeNav === "Insight" && (
+              <section id="section-behavior-insights" className="page-section">
                 <InsightsPanel
                   apiBaseUrl={API_BASE_URL}
                   year={summaryYear}
@@ -1257,150 +971,31 @@ const App: React.FC = () => {
                   onOpenUploadDialog={handleOpenUploadDialog}
                 />
               </section>
-            </div>
+            )}
 
-            <section id="section-transactions">
-              <BottomPanel
+            {activeNav === "Transactions" && (
+              <TransactionsPage
                 apiBaseUrl={API_BASE_URL}
-                trendTitle={trendTitle}
-                trendRows={trendRows}
-                trendType={trendType}
-                setTrendType={setTrendType}
-                trendMax={trendMax}
-                chartLegendForRow={chartLegendForRow}
-                transactionsHelperMessage={transactionsHelperMessage}
-                showMerchantRaw={showMerchantRaw}
-                setShowMerchantRaw={setShowMerchantRaw}
-                categoryTransactionsError={categoryTransactionsError}
-                categoryTransactionsLoading={categoryTransactionsLoading}
-                categoryTransactions={categoryTransactions}
-                handleDeleteTransaction={handleDeleteTransaction}
-                selectedTransactionIds={selectedTransactionIds}
-                selectedTransactionSet={selectedTransactionSet}
-                handleSelectAllTransactions={handleSelectAllTransactions}
-                toggleTransactionSelection={toggleTransactionSelection}
-                clearTransactionSelection={clearTransactionSelection}
-                bulkCategoryId={bulkCategoryId}
-                setBulkCategoryId={setBulkCategoryId}
-                bulkUpdating={bulkUpdating}
-              bulkError={bulkError}
-              handleBulkCategoryUpdate={handleBulkCategoryUpdate}
-              categories={categories}
-              detailRef={detailRef}
-              selectedCategory={selectedCategory}
-              categoryMerchants={categoryMerchants}
-              categoryMerchantsLoading={categoryMerchantsLoading}
-              categoryMerchantsError={categoryMerchantsError}
-              reassignSelections={reassignSelections}
-              reassignError={reassignError}
-              reassigningMerchant={reassigningMerchant}
-              handleReassignSelectionChange={handleReassignSelectionChange}
-              handleReassign={handleReassign}
-              deletingTransactionId={deletingTransactionId}
-            />
-          </section>
-
-            {data && (
-              <section className="card data-quality">
-                <header>
-                  <div>
-                    <p className="section-label">Data quality</p>
-                    <h3>Risultato pulizia</h3>
-                  </div>
-                  <div className="metrics small">
-                    <div>
-                      <span className="metric-label">Transazioni totali</span>
-                      <span className="metric-value">{data.total_transactions}</span>
-                    </div>
-                    <div>
-                      <span className="metric-label">Merchant leggibili</span>
-                      <span className="metric-value">{data.readable_merchants}</span>
-                    </div>
-                    <div>
-                      <span className="metric-label">Readability</span>
-                      <span className="metric-value">{formatPercentage(data.readable_ratio)}</span>
-                    </div>
-                  </div>
-                </header>
-                <div className="quality-grid">
-                  <div>
-                    <h4>Sample (Before / After)</h4>
-                    {data.sample.length ? (
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Date</th>
-                            <th>Merchant Raw</th>
-                            <th>Merchant Clean</th>
-                            <th>Amount</th>
-                            <th>Category</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.sample.map((row, idx) => (
-                            <tr key={`${row.merchant_clean}-${idx}`}>
-                              <td>{row.date ?? "—"}</td>
-                              <td>{row.merchant_raw ?? "—"}</td>
-                              <td>{row.merchant_clean ?? "—"}</td>
-                              <td>{row.amount ?? "—"}</td>
-                              <td>{row.category ?? "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <p>Nessun sample disponibile.</p>
-                    )}
-                  </div>
-                  <div>
-                    <h4>Category breakdown</h4>
-                    {data.category_summary.length ? (
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Category</th>
-                            <th>Count</th>
-                            <th>Totale</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.category_summary.map((row) => (
-                            <tr key={row.category}>
-                              <td>{row.category}</td>
-                              <td>{row.count}</td>
-                              <td>{row.amount_sum.toFixed(2)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <p>Nessuna categoria trovata.</p>
-                    )}
-                    <div className="links">
-                      {data.report_url && (
-                        <a
-                          className="link-button"
-                          href={resolveApiAssetUrl(data.report_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Apri report HTML
-                        </a>
-                      )}
-                      {data.csv_url && (
-                        <a
-                          className="link-button"
-                          href={resolveApiAssetUrl(data.csv_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Scarica CSV pulito
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
+                year={summaryYear}
+                month={summaryMonth}
+                categories={categories}
+                initialCategoryId={transactionsInitialCategoryId}
+                onInitialCategoryConsumed={() => setTransactionsInitialCategoryId(null)}
+                onCategoryContextChange={handleBudgetRowClick}
+                categoryMerchants={categoryMerchants}
+                categoryMerchantsLoading={categoryMerchantsLoading}
+                categoryMerchantsError={categoryMerchantsError}
+                reassignSelections={reassignSelections}
+                reassignError={reassignError}
+                reassigningMerchant={reassigningMerchant}
+                onReassignSelectionChange={handleReassignSelectionChange}
+                onReassign={handleReassign}
+                importData={data}
+                resolveAssetUrl={resolveApiAssetUrl}
+                onRefreshAfterMutation={async () => {
+                  await refreshSummaryData();
+                }}
+              />
             )}
           </>
         )}

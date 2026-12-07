@@ -43,8 +43,8 @@ export function useMonthlyAIOverview(apiBaseUrl: string, year: number, month: nu
   useEffect(() => {
     setData(null);
     setError(null);
-    setLoading(false);
-  }, [apiBaseUrl, year, month]);
+    void loadFromServer(false);
+  }, [loadFromServer]);
 
   return { data, loading, error, loadFromServer, updateChecklist };
 }

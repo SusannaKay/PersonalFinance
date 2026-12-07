@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { fetchBehaviorInsightsExtended } from "../api";
-import type { BehaviorInsightsExtended, MonthlyChecklistBlock } from "../api";
+import { fetchBehaviorInsightsExtended, runMoneyCoach } from "../api";
+import type { BehaviorInsightsExtended, MoneyCoachResponse, MonthlyChecklistBlock } from "../api";
 import { formatCurrency, MONTH_LABELS } from "../utils/formatting";
 import { derivePatternDescription, derivePatternTitle } from "../utils/insightHelpers";
 import { useMonthlyAIOverview } from "../hooks/useMonthlyAIOverview";
@@ -21,11 +21,13 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
   const [behaviorLoading, setBehaviorLoading] = useState(false);
   const [behaviorError, setBehaviorError] = useState<string | null>(null);
   const [behaviorData, setBehaviorData] = useState<BehaviorInsightsExtended | null>(null);
+  const [coachNote, setCoachNote] = useState("");
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [coachResponse, setCoachResponse] = useState<MoneyCoachResponse | null>(null);
   const {
     data: overview,
-    loading: overviewLoading,
     error: overviewError,
-    loadFromServer,
     updateChecklist,
   } = useMonthlyAIOverview(apiBaseUrl, year, month);
 
@@ -52,13 +54,32 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
 
   useEffect(() => {
     void loadBehavior();
-    void loadFromServer(false);
-  }, [loadBehavior, loadFromServer]);
+  }, [loadBehavior]);
 
   const handleLoadDashboard = useCallback(() => {
     void loadBehavior();
-    void loadFromServer(true);
-  }, [loadBehavior, loadFromServer]);
+  }, [loadBehavior]);
+
+  const handleRunMoneyCoach = useCallback(async (dryRun = false) => {
+    setCoachLoading(true);
+    setCoachError(null);
+    try {
+      const response = await runMoneyCoach(apiBaseUrl, year, month, coachNote, dryRun);
+      setCoachResponse(response);
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : "Errore Money Coach";
+      setCoachError(message);
+    } finally {
+      setCoachLoading(false);
+    }
+  }, [apiBaseUrl, year, month, coachNote]);
+
+  const coachSuggestedQuestions = [
+    "Dove sto perdendo più soldi questo mese senza accorgermene?",
+    "Quale budget devo controllare per primo?",
+    "Quanto pesano i fissi rispetto alle spese variabili?",
+    "Qual è un prossimo passo leggero per questa settimana?",
+  ];
 
   const featureMetrics = useMemo(() => {
     if (!behaviorData) return [];
@@ -132,20 +153,14 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
                 Carica file
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleLoadDashboard}
-              disabled={behaviorLoading || overviewLoading}
-            >
-              {overviewLoading ? "Sto generando insight..." : "Genera insight"}
+            <button type="button" onClick={handleLoadDashboard} disabled={behaviorLoading}>
+              Aggiorna dati
             </button>
           </div>
         </div>
       </header>
 
-      {(behaviorLoading || overviewLoading) && (
-        <p className="insight-loading-hint">Sto generando insight e recap...</p>
-      )}
+      {behaviorLoading && <p className="insight-loading-hint">Sto aggiornando i KPI locali...</p>}
 
       {behaviorError && <div className="error">{behaviorError}</div>}
       {overviewError && <div className="error">{overviewError}</div>}
@@ -172,6 +187,51 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
           )}
         </div>
       )}
+
+      <article className="insight-recap-card" style={{ marginTop: "16px" }}>
+        <h4>Money Coach Hermes</h4>
+        <p>
+          Attiva Money Coach solo quando ti serve: crea uno snapshot locale con dashboard, budget, fissi, obiettivi e movimenti recenti. Il comando pieno avvia Hermes; lo snapshot invece è gratuito e locale.
+        </p>
+        <div className="coach-question-chips">
+          {coachSuggestedQuestions.map((question) => (
+            <button
+              key={question}
+              type="button"
+              className="ghost-button"
+              onClick={() => setCoachNote(question)}
+            >
+              {question}
+            </button>
+          ))}
+        </div>
+        <textarea
+          value={coachNote}
+          onChange={(event) => setCoachNote(event.target.value)}
+          placeholder="Facoltativo: cosa vuoi chiedergli? Es. 'voglio capire dove sto perdendo soldi senza colpevolizzarmi'"
+          rows={3}
+          style={{ width: "100%", marginTop: "8px" }}
+        />
+        <div className="insight-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+          <button type="button" onClick={() => void handleRunMoneyCoach(true)} disabled={coachLoading}>
+            Crea solo snapshot
+          </button>
+          <button type="button" onClick={() => void handleRunMoneyCoach(false)} disabled={coachLoading}>
+            {coachLoading ? "Money Coach al lavoro..." : "Attiva Money Coach"}
+          </button>
+        </div>
+        {coachError && <div className="error" style={{ marginTop: "8px" }}>{coachError}</div>}
+        {coachResponse && (
+          <div className="insight-feed-item" style={{ marginTop: "12px" }}>
+            <span className="insight-icon" aria-hidden>💬</span>
+            <div>
+              <p className="insight-feed-title">Risposta Money Coach</p>
+              <p className="insight-feed-text" style={{ whiteSpace: "pre-wrap" }}>{coachResponse.response}</p>
+              <p className="summary-empty">Snapshot: {coachResponse.snapshot_path}</p>
+            </div>
+          </div>
+        )}
+      </article>
 
       {overview ? (
         <>
@@ -301,7 +361,7 @@ const InsightDashboard: React.FC<InsightDashboardProps> = ({
           </div>
         </>
       ) : (
-        !overviewLoading && <p>Premi "Genera insight" per creare gli insight AI.</p>
+        <p>Gli insight AI generici sono disattivati: usa Money Coach Hermes quando vuoi un'analisi.</p>
       )}
     </section>
   );
