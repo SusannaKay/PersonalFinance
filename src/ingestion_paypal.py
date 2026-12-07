@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 import pandas as pd
+
+from .amount_utils import normalize_amount_value
 
 TARGET_COLUMNS = ["date", "merchant_raw", "amount", "currency", "account", "source_file"]
 PURCHASE_TYPES = [
@@ -14,39 +14,14 @@ PURCHASE_TYPES = [
 ]
 
 
-def _parse_eur(value: str | float | int | None) -> Optional[float]:
-    """
-    Convert European-formatted numeric strings into floats.
+def _parse_eur(value: str | float | int | None) -> float | None:
+    """Convert loosely formatted PayPal amount values into floats.
 
-    Handles thousand separators (".") and decimal commas (","), returning None when
-    the value is empty or cannot be parsed.
+    Delegates to the shared amount-parsing heuristic in ``amount_utils`` so
+    PayPal exports and bank statement CSVs are normalized the same way.
     """
 
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not pd.isna(value):
-        return float(value)
-    if isinstance(value, str):
-        raw = value.strip().replace("\xa0", "")
-        if not raw:
-            return None
-        # Remove common adornments and normalize decimals.
-        raw = raw.replace("€", "").replace(" ", "")
-        negative = False
-        if raw.startswith("-"):
-            negative = True
-            raw = raw[1:]
-        if raw.endswith("-"):
-            negative = True
-            raw = raw[:-1]
-        raw = raw.lstrip("+")
-        raw = raw.replace(".", "").replace(",", ".")
-        try:
-            number = float(raw)
-            return -number if negative else number
-        except ValueError:
-            return None
-    return None
+    return normalize_amount_value(value)
 
 
 def _safe_get(df: pd.DataFrame, column: str, default: str = "") -> pd.Series:

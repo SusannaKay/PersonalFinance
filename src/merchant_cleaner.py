@@ -94,8 +94,14 @@ def _normalize_casing(value: str) -> str:
 
     if not value:
         return value
-    parts = value.split()
-    normalized_parts = [part if part.isupper() else part.title() for part in parts]
+    acronym_allowlist = {"ATM", "SDD", "POS", "SEPA", "IBAN"}
+    normalized_parts = []
+    for part in value.split():
+        clean_part = part.strip()
+        if clean_part.upper() in acronym_allowlist:
+            normalized_parts.append(clean_part.upper())
+        else:
+            normalized_parts.append(clean_part.lower().title())
     return " ".join(normalized_parts)
 
 

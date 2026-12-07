@@ -49,9 +49,12 @@ Per replicare il flusso “cerco indizi → decido una categoria” puoi mantene
 | `OPENAI_MODEL` | Modello chat completions di default (es. `gpt-4o-mini`) |
 | `OPENAI_ENDPOINT` | Endpoint compatibile OpenAI per le chiamate HTTP dirette (`ai_merchant_mapper`) |
 | `OPENAI_TAG_MODEL` | (Opzionale) override del modello per il suggerimento tag |
-| `BRAIN_URL` | Base URL del server Brain per la sync |
-| `BRAIN_SHARED_TOKEN` | Token condiviso per autenticare la sync Brain |
-
+| `PERSONAL_FINANCE_HOST` | Host API locale; default sicuro `127.0.0.1` |
+| `PERSONAL_FINANCE_PORT` | Porta API locale; default `8001` |
+| `PERSONAL_FINANCE_DB_PATH` | Path SQLite esplicito; default `bank_cleaner.db` nella root progetto |
+| `VITE_API_BASE_URL` | Base URL usata dal frontend Vite; default `http://127.0.0.1:8001` |
+| `MONEY_COACH_HERMES_CMD` | Comando Hermes usato dal Money Coach; default `hermes` |
+| `MONEY_COACH_TIMEOUT_SECONDS` | Timeout del sub-agent Money Coach; default `240` |
 Le variabili possono essere definite in `.env` (già ignorato da git).
 
 ## Utilizzo CLI
@@ -61,35 +64,51 @@ python -m src.main data/estratto1.csv data/estratto2.xlsx
 ```
 Output prodotti:
 - `output/output_merged_raw.csv` → dati normalizzati
-- `output/merged_clean.csv` → dati puliti + categorie
-- `output/report.html` → dashboard HTML pronta per la condivisione
+- `output/YYYYMMDD_HHMMSS_merged_clean.csv` → dati puliti + categorie, versionati
+- `output/YYYYMMDD_HHMMSS_report.html` → report HTML versionato
 - DB aggiornato con le nuove transazioni + log AI
 
 ## API FastAPI
 ### Avvio
 ```bash
 source .venv/bin/activate
-python run_api.py      # esegue uvicorn su http://localhost:8001 con reload
+python run_api.py      # esegue uvicorn su http://127.0.0.1:8001 con reload
 ```
+
+Per sicurezza l'API parte su localhost. Se la esponi in LAN/Tailscale con
+`PERSONAL_FINANCE_HOST=0.0.0.0`, mettila dietro autenticazione: le rotte gestiscono
+dati finanziari personali e permettono anche modifiche/cancellazioni.
 
 ### Rotte principali
 - `POST /clean` → upload multiplo di file, restituisce KPI, CSV/report e sincronizza il DB.
 - `GET /summary/monthly` → riepilogo mese con entrate/uscite, top merchant e breakdown per categoria/tag.
 - `GET /summary/monthly/category-merchants` → merchant principali per categoria filtrata.
 - `GET /categories` / `GET /tags` → meta-dati per la UI.
+- `POST /money-coach/run` → snapshot locale del mese + sub-agent Hermes Money Coach, solo su richiesta.
 - `POST /transactions/{id}/tags`, `DELETE /transactions/{id}/tags` → gestione tag.
 - `POST /merchants/reassign` → override di categoria persistente.
 - `DELETE /transactions/{id}` → elimina una transazione (soft-delete nel DB).
 
 Consulta `src/api.py` per l'elenco completo e i modelli Pydantic.
 
+## Money Coach Hermes
+La dashboard mantiene i KPI e i grafici per uso personale, ma non genera più insight AI generici all'apertura. Il blocco “Money Coach Hermes” crea uno snapshot JSON locale del mese in `output/money-coach/` e avvia Hermes con `--source money-coach` solo quando premi il bottone.
+
+Questo conserva storico e contesto dentro Hermes/app invece di affidarsi a una chiamata diretta OpenAI senza memoria applicativa. Per testare senza chiamare il modello:
+
+```bash
+curl -X POST http://127.0.0.1:8001/money-coach/run \
+  -H 'Content-Type: application/json' \
+  -d '{"year":2025,"month":12,"dry_run":true}'
+```
+
 ## Frontend React (dashboard)
 ```bash
 cd frontend
 npm install
-npm run dev     # http://localhost:5173
+npm run dev     # http://127.0.0.1:5173
 ```
-Per collegarsi all'API locale lasciare `API_BASE_URL = http://localhost:8001` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
+Per collegarsi all'API locale lasciare `VITE_API_BASE_URL = http://127.0.0.1:8001` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
 
 ## Workflow suggerito
 1. Copia gli estratti conto CSV/XLS in `data/`.
@@ -99,8 +118,16 @@ Per collegarsi all'API locale lasciare `API_BASE_URL = http://localhost:8001` (d
 5. Ripeti: nuovi caricamenti aggiornano automaticamente DB e grafici.
 
 ## Test e qualità
-- `tests/test_readability_threshold.py` → script manuale che assicura ≥ 90% di merchant leggibili basandosi sui CSV in `data/`. Esegui con `python tests/test_readability_threshold.py`.
-- Ulteriori check consigliati: `pytest`, linters (`flake8`, `ruff`) e `npm run lint` sul frontend (setup custom a discrezione).
+```bash
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest -q
+cd frontend && npm run lint && npm run build
+```
+
+- `tests/test_readability_threshold.py` → script manuale che assicura ≥ 90% di merchant leggibili basandosi sui CSV in `data/`.
+- `tests/test_transaction_type.py` → protegge la distinzione expense / income / refund / transfer.
+- `tests/test_analytics_transaction_type.py` → evita che giroconti/rimborsi gonfino le entrate.
 
 ## Struttura cartelle (principali)
 ```

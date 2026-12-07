@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import sqlite3
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
+
+logger = logging.getLogger(__name__)
 
 from db import (
     CATEGORIES,
@@ -69,7 +72,10 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "uber",
         "taxi",
         "fuel",
-        "gas",
+        "gas station",
+        "stazione di servizio",
+        "benzina",
+        "distributore carburante",
         "metro",
         "train",
         "trenitalia",
@@ -78,7 +84,6 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "atm",
         "bus",
         "tram",
-        "metro",
         "sharing",
         "car sharing",
         "rent a car",
@@ -93,7 +98,9 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
     "housing": [
         "rent",
         "enel",
-        "gas",
+        "bolletta gas",
+        "gas naturale",
+        "utenza gas",
         "acqua",
         "condominio",
         "utility",
@@ -113,7 +120,6 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
     ],
     "shopping": [
         "amazon",
-        "data di inizio",
         "eshop",
         "store",
         "shop",
@@ -144,6 +150,34 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "gympass",
         "palestra",
     ],
+    "ristoranti-delivery": [
+        "alice pizza",
+        "bar",
+        "bistrot",
+        "burger",
+        "caffe",
+        "delivery",
+        "deliveroo",
+        "food delivery",
+        "forchetta",
+        "gelat",
+        "glovo",
+        "just eat",
+        "justeat",
+        "kfc",
+        "mcdonald",
+        "mc donald",
+        "mychef",
+        "osteria",
+        "panificio",
+        "pizzeria",
+        "ristorante",
+        "restaurant",
+        "sarni",
+        "sushi",
+        "trattoria",
+        "ubereats",
+    ],
     "entertainment": [
         "cinema",
         "concert",
@@ -151,19 +185,8 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "event",
         "theatre",
         "museum",
-        "ristorante",
-        "restaurant",
-        "osteria",
-        "trattoria",
-        "pizzeria",
         "pub",
-        "bar",
         "wine",
-        "food delivery",
-        "glovo",
-        "deliveroo",
-        "justeat",
-        "ubereats",
         "gaming",
         "steam",
     ],
@@ -202,6 +225,8 @@ KEYWORDS_PER_CATEGORY_ID: Dict[str, List[str]] = {
         "lufthansa",
         "volotea",
         "wizzair",
+        "wizz air",
+        "hostelworld",
         "trivago",
     ],
     "car": [
@@ -265,10 +290,16 @@ DEFAULT_HINTS: Dict[str, str] = {
     "easyjet": "travel",
     "snai": "tabacchi",
     "mooney": "tabacchi",
-    "alice pizza": "entertainment",
-    "mcdonald": "entertainment",
-    "glovo": "entertainment",
-    "deliveroo": "entertainment",
+    "alice pizza": "ristoranti-delivery",
+    "mcdonald": "ristoranti-delivery",
+    "mc donald": "ristoranti-delivery",
+    "just eat": "ristoranti-delivery",
+    "justeat": "ristoranti-delivery",
+    "glovo": "ristoranti-delivery",
+    "deliveroo": "ristoranti-delivery",
+    "hostelworld": "travel",
+    "adr mobility": "transport",
+    "ovh": "subscriptions",
     "ikea italia": "housing",
     "esselunga": "groceries",
 }
@@ -503,11 +534,13 @@ def assign_category_smart(
 
     rule_id = get_merchant_category_rule(normalized_clean, conn=conn)
     if rule_id is not None:
+        logger.debug("category decided by rule: merchant=%r -> %s", normalized_clean, rule_id)
         return rule_id
 
     hist_id = infer_category_from_history(normalized_clean, conn=conn)
     if hist_id is not None:
         set_merchant_category_rule(normalized_clean, hist_id, source="auto", conn=conn)
+        logger.debug("category decided by history: merchant=%r -> %s", normalized_clean, hist_id)
         return hist_id
 
     hint_id = assign_category_by_hints(
@@ -516,10 +549,12 @@ def assign_category_smart(
         description,
     )
     if hint_id in CATEGORIES and hint_id != "unknown":
+        logger.debug("category decided by hint: merchant=%r -> %s", normalized_clean, hint_id)
         return hint_id
 
     kw_id = assign_category_by_keywords(normalized_clean, description)
     if kw_id != "unknown":
+        logger.debug("category decided by keyword: merchant=%r -> %s", normalized_clean, kw_id)
         return kw_id
 
     similar_id = infer_category_from_similar_names(conn, normalized_clean)
@@ -527,10 +562,13 @@ def assign_category_smart(
         set_merchant_category_rule(
             normalized_clean, similar_id, source="auto", conn=conn
         )
+        logger.debug("category decided by similarity: merchant=%r -> %s", normalized_clean, similar_id)
         return similar_id
 
     amount_value = normalize_amount_value(amount)
     if amount_value is not None and amount_value > 0:
+        logger.debug("category decided by amount sign fallback: merchant=%r -> work", normalized_clean)
         return "work"
 
+    logger.debug("category unresolved: merchant=%r -> unknown", normalized_clean)
     return "unknown"

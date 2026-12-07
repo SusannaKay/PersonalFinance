@@ -20,6 +20,8 @@ DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
 
 def _get_client() -> OpenAI:
+    if os.environ.get("AI_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise RuntimeError("AI_ENABLED is disabled")
     if OpenAI is None:
         raise RuntimeError(
             "Missing dependency 'openai'. Install it (pip install openai) to enable behavior insights."

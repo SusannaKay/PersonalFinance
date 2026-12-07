@@ -31,6 +31,8 @@ FALLBACK_OVERVIEW = {
 
 
 def _get_client() -> OpenAI:
+    if os.environ.get("AI_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise RuntimeError("AI_ENABLED is disabled")
     api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENAI_KEY")
     if not api_key:
         raise RuntimeError("Missing OPENAI_API_KEY")

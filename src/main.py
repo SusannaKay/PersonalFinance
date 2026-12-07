@@ -15,7 +15,7 @@ PROJECT_ROOT = PACKAGE_ROOT.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from db import CATEGORIES, get_connection, init_db, save_transactions_from_df
+from db import CATEGORIES, bootstrap_db, get_connection, save_transactions_from_df
 from src.ai_merchant_mapper import log_ai_stats
 from src.category_assigner import assign_category_smart
 from src.ingestion import load_and_normalize
@@ -43,7 +43,7 @@ def main() -> int:
     args = parse_args()
     print("Bank-cleaner starting...")
 
-    init_db()
+    bootstrap_db()
 
     csv_paths = [str(path) for path in args.files]
     if not csv_paths:

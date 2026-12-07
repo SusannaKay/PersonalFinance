@@ -62,11 +62,16 @@ def compute_behavior_features(conn, year: int, month: int) -> Dict[str, Any]:
     to_key = to_date.isoformat()
 
     cur = conn.cursor()
+    has_transaction_type = any(
+        row[1] == "transaction_type" for row in cur.execute("PRAGMA table_info(transactions)")
+    )
+    expense_condition = "transaction_type = 'expense'" if has_transaction_type else "amount < 0"
+    income_condition = "transaction_type = 'income'" if has_transaction_type else "amount > 0"
     cur.execute(
-        """
+        f"""
         SELECT
-            COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0.0) AS total_expenses,
-            COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0.0) AS total_income
+            COALESCE(SUM(CASE WHEN {expense_condition} THEN amount ELSE 0 END), 0.0) AS total_expenses,
+            COALESCE(SUM(CASE WHEN {income_condition} THEN amount ELSE 0 END), 0.0) AS total_income
         FROM transactions
         WHERE date >= ? AND date < ?
         """,
@@ -105,8 +110,8 @@ def compute_behavior_features(conn, year: int, month: int) -> Dict[str, Any]:
     growth_spent = _sum_by_categories(category_amounts, GROWTH_CATEGORIES)
 
     cur.execute(
-        """
-        SELECT date, SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END) AS spent
+        f"""
+        SELECT date, SUM(CASE WHEN {expense_condition} THEN amount ELSE 0 END) AS spent
         FROM transactions
         WHERE date >= ? AND date < ?
         GROUP BY date
@@ -148,9 +153,9 @@ def compute_behavior_features(conn, year: int, month: int) -> Dict[str, Any]:
     prev_from_key = prev_from.isoformat()
     prev_to_key = prev_to.isoformat()
     cur.execute(
-        """
+        f"""
         SELECT
-            COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0.0)
+            COALESCE(SUM(CASE WHEN {expense_condition} THEN amount ELSE 0 END), 0.0)
         FROM transactions
         WHERE date >= ? AND date < ?
         """,
@@ -284,15 +289,16 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     cur = conn.cursor()
 
     has_type_column = any(
-        row[1] == "type" for row in cur.execute("PRAGMA table_info(transactions)")
+        row[1] == "transaction_type" for row in cur.execute("PRAGMA table_info(transactions)")
     )
-    spending_condition = "(amount < 0 OR type = 'expense')" if has_type_column else "amount < 0"
+    spending_condition = "transaction_type = 'expense'" if has_type_column else "amount < 0"
+    income_condition = "transaction_type = 'income'" if has_type_column else "amount > 0"
 
     cur.execute(
-        """
+        f"""
         SELECT
-            COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0.0) AS total_income,
-            COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0.0) AS total_expenses
+            COALESCE(SUM(CASE WHEN {income_condition} THEN amount ELSE 0 END), 0.0) AS total_income,
+            COALESCE(SUM(CASE WHEN {spending_condition} THEN amount ELSE 0 END), 0.0) AS total_expenses
         FROM transactions
         WHERE date >= ? AND date < ?
         """,
@@ -337,7 +343,25 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         row[0]: float(row[1] or 0.0) for row in daily_expense_rows if row[0]
     }
 
+    cur.execute(
+        f"""
+        SELECT
+            substr(t.date, 1, 10) AS date_only,
+            SUM(CASE WHEN {income_condition} OR {spending_condition} THEN t.amount ELSE 0 END) AS net_amount
+        FROM transactions AS t
+        WHERE t.date >= ? AND t.date < ?
+        GROUP BY date_only
+        ORDER BY date_only
+        """,
+        (from_key, to_key),
+    )
+    daily_net_rows = cur.fetchall()
+    net_by_date = {
+        row[0]: float(row[1] or 0.0) for row in daily_net_rows if row[0]
+    }
+
     daily_expenses = []
+    daily_net = []
     for day_offset in range(days_in_month):
         day = start_date + timedelta(days=day_offset)
         day_key = day.isoformat()
@@ -345,6 +369,12 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
             {
                 "date": day_key,
                 "amount": float(expenses_by_date.get(day_key, 0.0)),
+            }
+        )
+        daily_net.append(
+            {
+                "date": day_key,
+                "amount": float(net_by_date.get(day_key, 0.0)),
             }
         )
 
@@ -429,6 +459,7 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         "zero_spend_days": zero_spend_days,
         "estimated_zero_spend_saving": estimated_zero_spend_saving,
         "daily_expenses": daily_expenses,
+        "daily_net": daily_net,
     }
 
 
