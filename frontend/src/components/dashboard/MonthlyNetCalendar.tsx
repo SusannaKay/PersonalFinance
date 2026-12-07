@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { formatCurrency, MONTH_LABELS } from "../../utils/formatting";
 
 export type DailyNetAmount = {
@@ -44,6 +44,14 @@ export const MonthlyNetCalendar: React.FC<MonthlyNetCalendarProps> = ({
   const todayKey = today.toISOString().slice(0, 10);
   const monthIndex = month - 1;
 
+  // Direzione dell'ultimo cambio mese: la griglia entra dal lato della freccia.
+  const monthOrdinal = year * 12 + monthIndex;
+  const [shownMonth, setShownMonth] = useState({ ordinal: monthOrdinal, direction: null as "next" | "previous" | null });
+  if (shownMonth.ordinal !== monthOrdinal) {
+    setShownMonth({ ordinal: monthOrdinal, direction: monthOrdinal > shownMonth.ordinal ? "next" : "previous" });
+  }
+  const direction = shownMonth.direction ?? undefined;
+
   const dailyMap = useMemo(() => {
     const map = new Map<string, number>();
     dailyNet.forEach((item) => {
@@ -76,7 +84,9 @@ export const MonthlyNetCalendar: React.FC<MonthlyNetCalendarProps> = ({
         <button type="button" className="calendar-arrow" onClick={onPreviousMonth} aria-label="Mese precedente">
           ‹
         </button>
-        <h3>{MONTH_LABELS[monthIndex]} {year}</h3>
+        <h3 key={`title-${monthOrdinal}`} data-direction={direction} aria-live="polite">
+          {MONTH_LABELS[monthIndex]} {year}
+        </h3>
         <button type="button" className="calendar-arrow" onClick={onNextMonth} aria-label="Mese successivo">
           ›
         </button>
@@ -88,7 +98,7 @@ export const MonthlyNetCalendar: React.FC<MonthlyNetCalendarProps> = ({
         ))}
       </div>
 
-      <div className="month-net-calendar__grid">
+      <div key={`grid-${monthOrdinal}`} className="month-net-calendar__grid" data-direction={direction}>
         {days.map((cell) => {
           if (!cell.day) {
             return <span key={cell.key} className="calendar-day calendar-day--empty" />;

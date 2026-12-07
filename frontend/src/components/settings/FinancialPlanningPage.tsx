@@ -11,6 +11,7 @@ import type {
 import { formatCurrency, formatPercentage } from "../../utils/formatting";
 import { UndoToast } from "../common/UndoToast";
 import { useUndoableDelete } from "../../hooks/useUndoableDelete";
+import { SkeletonList } from "../common/Skeleton";
 
 const TYPE_OPTIONS = [
   { value: "expense", label: "Spese" },
@@ -542,7 +543,7 @@ export const FinancialPlanningPage: React.FC<FinancialPlanningPageProps> = ({
             <div><span>Margine stimato</span><strong className={plannedFreeMargin >= 0 ? "positive" : "negative"}>{formatCurrency(plannedFreeMargin)}</strong></div>
           </div>
 
-          {(loading && !sortedCategories.length) && <p>Caricamento categorie...</p>}
+          {(loading && !sortedCategories.length) && <SkeletonList rows={6} label="Caricamento categorie…" />}
           {sortedCategories.length ? (
             <div className="planning-budget-groups">
               {renderBudgetGroup("Spese", categoriesByType.expense)}

@@ -251,6 +251,164 @@ button:not(:disabled):active,
 }
 
 /* ---------------------------------------------------------------- *
+ * 6. Tracking ottico: più il testo è grande, più le lettere si
+ *    stringono. Le etichette piccole maiuscole restano aperte.
+ * ---------------------------------------------------------------- */
+
+.narrative-hero-card h2,
+.planning-hero-card h2,
+.planning-command-card strong,
+.payday-ring strong {
+  letter-spacing: -0.025em;
+}
+
+.highlight-card__value,
+.metric-value,
+.narrative-mini-grid strong,
+.narrative-card__topline strong,
+.daily-transactions-summary strong,
+.budget-mc-category-spent {
+  letter-spacing: -0.015em;
+}
+
+/* ---------------------------------------------------------------- *
+ * 7. Barre di avanzamento: si riempiono da sinistra alla comparsa
+ *    (scale, sul compositor) e seguono i nuovi valori con la molla.
+ * ---------------------------------------------------------------- */
+
+.moneycoach-meter span,
+.budget-mc-category-budget b,
+.budget-mc-progress span,
+.category-progress-fill {
+  transform-origin: left center;
+  transition:
+    width var(--spring-smooth-duration) var(--spring-smooth),
+    scale 700ms var(--spring-smooth);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .moneycoach-meter span,
+    .budget-mc-category-budget b,
+    .budget-mc-progress span,
+    .category-progress-fill {
+      scale: 0 1;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- *
+ * 8. Calendario: il mese successivo entra da destra, il precedente
+ *    da sinistra, come la freccia premuta.
+ * ---------------------------------------------------------------- */
+
+.month-net-calendar__grid[data-direction="next"] {
+  animation: calendar-in-from-right 420ms var(--spring-smooth) both;
+}
+
+.month-net-calendar__grid[data-direction="previous"] {
+  animation: calendar-in-from-left 420ms var(--spring-smooth) both;
+}
+
+.month-net-calendar__header h3[data-direction] {
+  animation: calendar-title-in 260ms ease both;
+}
+
+@keyframes calendar-in-from-right {
+  from { opacity: 0; translate: 18px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes calendar-in-from-left {
+  from { opacity: 0; translate: -18px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes calendar-title-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------------------------------------------------------------- *
+ * 9. Segnaposto di caricamento: stessa forma del contenuto, così il
+ *    layout non salta quando arrivano i dati.
+ * ---------------------------------------------------------------- */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skeleton-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.6rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-card, 14px);
+  border: 1px solid var(--hl-line);
+  background: var(--hl-bg-3);
+}
+
+.skeleton-line,
+.skeleton-block {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.1) 40%,
+    rgba(255, 255, 255, 0.05) 80%
+  );
+  background-size: 250% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 0.7rem;
+}
+
+.skeleton-line--value {
+  width: 4.5rem;
+  flex: none;
+}
+
+.skeleton-block {
+  width: 100%;
+  border-radius: var(--radius-card, 14px);
+}
+
+@keyframes skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -150% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .month-net-calendar__grid[data-direction],
+  .month-net-calendar__header h3[data-direction] {
+    animation: calendar-title-in 200ms ease both;
+  }
+
+  .skeleton-line,
+  .skeleton-block {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------- *
  * 5. Accessibilità: movimento e trasparenza ridotti.
  * ---------------------------------------------------------------- */
 
@@ -279,6 +437,9 @@ button:not(:disabled):active,
     transition: opacity 200ms ease;
   }
 
+  .moneycoach-meter span,
+  .budget-mc-category-budget b,
+  .budget-mc-progress span,
   .category-progress-fill {
     transition: none;
   }

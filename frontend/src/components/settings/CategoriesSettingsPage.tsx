@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { CategoryInfo } from "../../api";
+import { SkeletonList } from "../common/Skeleton";
 
 const TYPE_OPTIONS = [
   { value: "expense", label: "Spese" },
@@ -206,7 +207,7 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
           </button>
         </form>
 
-        {loading && !sortedCategories.length && <p>Caricamento categorie...</p>}
+        {loading && !sortedCategories.length && <SkeletonList rows={6} label="Caricamento categorie…" />}
         {errorMessage && <div className="error">{errorMessage}</div>}
 
         {sortedCategories.length ? (

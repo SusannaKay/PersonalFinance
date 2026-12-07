@@ -7,6 +7,7 @@ import type { CategoryInfo, CategoryMerchant, DailyTransaction } from "../../api
 import { formatCurrency } from "../../utils/formatting";
 import { UndoToast } from "../common/UndoToast";
 import { useUndoableDelete } from "../../hooks/useUndoableDelete";
+import { SkeletonList } from "../common/Skeleton";
 
 type TransactionsPageProps = {
   apiBaseUrl: string;
@@ -300,7 +301,7 @@ const TransactionsPage: React.FC<TransactionsPageProps> = ({
 
           {error && <p className="form-error">{error}</p>}
           {loading ? (
-            <p>Carico transazioni...</p>
+            <SkeletonList rows={8} label="Carico transazioni…" />
           ) : filteredTransactions.length ? (
             <div className="table-scroll transactions-main-scroll">
               <table className="transactions-main-table">
@@ -358,7 +359,7 @@ const TransactionsPage: React.FC<TransactionsPageProps> = ({
           {!categoryFilter ? (
             <p className="summary-empty">Scegli una categoria per vedere merchant, importi e riassegnazioni.</p>
           ) : categoryMerchantsLoading ? (
-            <p>Carico merchant...</p>
+            <SkeletonList rows={5} label="Carico merchant…" />
           ) : categoryMerchants.length ? (
             <div className="table-scroll merchant-table-scroll">
               <table>

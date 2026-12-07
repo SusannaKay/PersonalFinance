@@ -24,6 +24,7 @@ import { useMonthlyBudgets } from "./hooks/useMonthlyBudgets";
 import { useMonthlySummary } from "./hooks/useMonthlySummary";
 import { useRecurringRules } from "./hooks/useRecurringRules";
 import { useSavingsObjectives } from "./hooks/useSavingsObjectives";
+import { SkeletonList } from "./components/common/Skeleton";
 
 type CategorySummary = {
   category: string;
@@ -659,7 +660,7 @@ const App: React.FC = () => {
               </span>
             </div>
 
-            {dailyTransactionsLoading && <p className="summary-empty">Carico transazioni...</p>}
+            {dailyTransactionsLoading && <SkeletonList rows={3} label="Carico transazioni…" />}
             {dailyTransactionsError && <p className="form-error">{dailyTransactionsError}</p>}
 
             {!dailyTransactionsLoading && !shownDaily.transactions.length && !dailyTransactionsError && (

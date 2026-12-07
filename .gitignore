@@ -62,3 +62,9 @@ pnpm-debug.log*
 .vscode/
 *.swp
 *.swo
+
+# Cartelle escluse da iCloud: la cartella vera ha il suffisso .nosync,
+# il nome originale è un link simbolico (che git vede come file).
+*.nosync
+.venv
+frontend/node_modules

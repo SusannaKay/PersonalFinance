@@ -23,6 +23,7 @@ import type {
   MonthlyCategorySummary,
 } from "../../api";
 import { formatCurrency, formatPercentage } from "../../utils/formatting";
+import { SkeletonBlock, SkeletonList } from "../common/Skeleton";
 
 type BudgetPageProps = {
   apiBaseUrl: string;
@@ -393,7 +394,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                 </header>
                 {trendError && <p className="form-error">{trendError}</p>}
                 {detailLoading ? (
-                  <p className="summary-empty">Carico andamento...</p>
+                  <SkeletonBlock height={260} label="Carico andamento…" />
                 ) : chartData.length ? (
                   <ResponsiveContainer width="100%" height={260}>
                     <BarChart data={chartData} margin={{ top: 16, right: 16, bottom: 0, left: 0 }}>
@@ -469,7 +470,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                 </header>
                 {transactionsError && <p className="form-error">{transactionsError}</p>}
                 {detailLoading ? (
-                  <p className="summary-empty">Carico movimenti...</p>
+                  <SkeletonList rows={5} label="Carico movimenti…" />
                 ) : transactionPreview.length ? (
                   <div className="budget-mc-movement-list">
                     {transactionPreview.map((transaction) => (
@@ -492,7 +493,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                 <article className="budget-mc-merchants-card">
                   <h3>Top merchant</h3>
                   {merchantsError && <p className="form-error">{merchantsError}</p>}
-                  {merchantsLoading ? <p>Carico merchant...</p> : merchants.slice(0, 5).map((merchant) => (
+                  {merchantsLoading ? <SkeletonList rows={5} label="Carico merchant…" /> : merchants.slice(0, 5).map((merchant) => (
                     <div key={merchant.merchant_clean} className="budget-mc-movement-row">
                       <span>
                         <strong>{merchant.merchant_clean || "—"}</strong>
