@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import "./App.css";
 import DashboardHeader from "./components/dashboard/DashboardHeader";
 import MonthlyNetCalendar from "./components/dashboard/MonthlyNetCalendar";
-import InsightsPanel from "./components/dashboard/InsightsPanel";
+import AnalysisPage from "./components/analysis/AnalysisPage";
 import QuickActionsPanel from "./components/dashboard/QuickActionsPanel";
 import BudgetPage from "./components/budget/BudgetPage";
 import TransactionsPage from "./components/transactions/TransactionsPage";
@@ -110,14 +110,14 @@ const resolveApiAssetUrl = (path: string) => {
   return `${API_BASE_URL}${path}`;
 };
 
-const NAV_ITEMS = ["Dashboard", "Pianificazione", "Budget", "Transactions", "Insight", "Settings"];
+const NAV_ITEMS = ["Dashboard", "Pianificazione", "Budget", "Transactions", "Analisi", "Settings"];
 
 const NAV_META: Record<string, { icon: string; helper: string }> = {
   Dashboard: { icon: "⌂", helper: "Stato mese" },
   Pianificazione: { icon: "◌", helper: "Budget e obiettivi" },
   Budget: { icon: "▤", helper: "Categorie" },
   Transactions: { icon: "≡", helper: "Movimenti" },
-  Insight: { icon: "✦", helper: "Money Coach" },
+  Analisi: { icon: "✦", helper: "Dove risparmiare" },
   Settings: { icon: "⚙", helper: "Setup tecnico" },
 };
 
@@ -126,7 +126,7 @@ const SECTION_ANCHORS: Record<string, string> = {
   Pianificazione: "section-planning",
   Budget: "section-budget",
   Transactions: "section-transactions",
-  Insight: "section-behavior-insights",
+  Analisi: "section-analysis",
   Settings: "section-settings",
 };
 
@@ -247,7 +247,7 @@ const App: React.FC = () => {
   const [columnMappings, setColumnMappings] = useState<Record<string, Record<string, string>>>({});
 
   const [activeNav, setActiveNav] = useState("Dashboard");
-  const [moneyCoachPanelsError, setMoneyCoachPanelsError] = useState<string | null>(null);
+  const [planningPanelsError, setPlanningPanelsError] = useState<string | null>(null);
   const [showObjectiveModal, setShowObjectiveModal] = useState(false);
   const [dashboardObjectiveDraft, setDashboardObjectiveDraft] = useState({
     name: "",
@@ -361,20 +361,20 @@ const App: React.FC = () => {
     const [summary, budgets, recurring, objectives] = await Promise.all([
       refreshSummaryOnly(),
       refreshMonthlyBudgets().catch((err) => {
-        setMoneyCoachPanelsError((err as Error).message);
+        setPlanningPanelsError((err as Error).message);
         return [] as CategoryBudgetRow[];
       }),
       refreshRecurring().catch((err) => {
-        setMoneyCoachPanelsError((err as Error).message);
+        setPlanningPanelsError((err as Error).message);
         return { recurring: [] as RecurringExpenseCandidate[], breakdown: null };
       }),
       refreshSavingsObjectives().catch((err) => {
-        setMoneyCoachPanelsError((err as Error).message);
+        setPlanningPanelsError((err as Error).message);
         return [] as SavingsObjective[];
       }),
     ]);
     if (budgets.length || recurring.recurring.length || objectives.length) {
-      setMoneyCoachPanelsError(null);
+      setPlanningPanelsError(null);
     }
     return summary;
   }, [refreshSummaryOnly, refreshMonthlyBudgets, refreshRecurring, refreshSavingsObjectives]);
@@ -572,7 +572,7 @@ const App: React.FC = () => {
           <div className="logo-dot" />
           <div>
             <p className="brand-title">Personal Finance</p>
-            <p className="brand-subtitle">MoneyCoach style · locale</p>
+            <p className="brand-subtitle">Sul tuo Mac</p>
           </div>
         </div>
         <nav className="nav-tabs">
@@ -794,7 +794,7 @@ const App: React.FC = () => {
             <FinancialPlanningPage
               categories={categories}
               loading={categoryListLoading}
-              error={categoryListError || moneyCoachPanelsError}
+              error={categoryListError || planningPanelsError}
               year={summaryYear}
               month={summaryMonth}
               monthlyBudgets={monthlyBudgets}
@@ -938,8 +938,8 @@ const App: React.FC = () => {
 
 
 
-                {moneyCoachPanelsError && (
-                  <p className="form-error">MoneyCoach panels: {moneyCoachPanelsError}</p>
+                {planningPanelsError && (
+                  <p className="form-error">Pannelli non caricati: {planningPanelsError}</p>
                 )}
               </section>
             )}
@@ -963,13 +963,19 @@ const App: React.FC = () => {
                 }}
               />
             )}
-            {activeNav === "Insight" && (
-              <section id="section-behavior-insights" className="page-section">
-                <InsightsPanel
+            {activeNav === "Analisi" && (
+              <section id="section-analysis" className="page-section">
+                <AnalysisPage
                   apiBaseUrl={API_BASE_URL}
                   year={summaryYear}
                   month={summaryMonth}
+                  savingsObjectives={savingsObjectives}
                   onOpenUploadDialog={handleOpenUploadDialog}
+                  onOpenCategory={(categoryId) => {
+                    setTransactionsInitialCategoryId(categoryId);
+                    handleBudgetRowClick(categoryId);
+                    handleNavClick("Transactions");
+                  }}
                 />
               </section>
             )}

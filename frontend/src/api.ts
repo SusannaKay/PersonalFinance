@@ -1,107 +1,3 @@
-export type BehaviorBuckets = {
-  essentials_spent: number;
-  discretionary_spent: number;
-  growth_spent: number;
-};
-
-export type BehaviorFeatures = {
-  total_expenses: number;
-  total_income: number;
-  net: number;
-  buckets: BehaviorBuckets;
-  days_with_any_spend: number;
-  zero_spend_days: number;
-  max_spend_day_amount: number | null;
-  max_spend_day_date: string | null;
-  weekend_spent: number;
-  weekday_spent: number;
-  // Allow the backend to send extra fields without breaking the client.
-  [key: string]: unknown;
-};
-
-export type BehaviorInsightsCore = {
-  summary: string;
-  patterns: string[];
-  suggestions: string[];
-};
-
-export type BehaviorInsightsResponse = {
-  year: number;
-  month: number;
-  features: BehaviorFeatures;
-  insights: BehaviorInsightsCore;
-};
-
-export type BehaviorTrendMonth = {
-  year: number;
-  month: number;
-  features: BehaviorFeatures;
-};
-
-export type BehaviorTrendAggregates = {
-  avg_total_expenses: number;
-  avg_discretionary_spent: number;
-  avg_essentials_spent: number;
-  avg_growth_spent: number;
-  delta_current_vs_avg: {
-    total_expenses: number;
-    discretionary_spent: number;
-    essentials_spent: number;
-    growth_spent: number;
-  };
-};
-
-export type BehaviorTrend = {
-  window_months: number;
-  months: BehaviorTrendMonth[];
-  aggregates: BehaviorTrendAggregates;
-};
-
-export type BehaviorInsightsExtended = {
-  year: number;
-  month: number;
-  features: BehaviorFeatures;
-  trend: BehaviorTrend;
-  insights: BehaviorInsightsCore;
-};
-
-export type MonthlyInsightBlock = {
-  summary_short: string;
-  patterns: string[];
-  micro_actions: string[];
-};
-
-export type MonthlyRecapBlock = {
-  title: string;
-  summary: string;
-  wins: string[];
-  watchouts: string[];
-  focus_next_month: string[];
-  recap_markdown: string;
-};
-
-export type MonthlyChecklistBlock = {
-  micro_actions_done: boolean[];
-  focus_done: boolean[];
-};
-
-export type MonthlyAIOverviewResponse = {
-  year: number;
-  month: number;
-  insight: MonthlyInsightBlock;
-  recap: MonthlyRecapBlock;
-  checklist: MonthlyChecklistBlock;
-};
-
-export type MoneyCoachResponse = {
-  year: number;
-  month: number;
-  response: string;
-  snapshot_path: string;
-  run_id?: number | null;
-  dry_run: boolean;
-};
-
 export type CategoryBudgetRow = {
   category_id: string;
   label: string;
@@ -404,105 +300,6 @@ export async function addSavingsObjectiveContribution(
   return res.json();
 }
 
-export async function fetchBehaviorInsights(
-  baseUrl: string,
-  year: number,
-  month: number
-): Promise<BehaviorInsightsResponse> {
-  const params = new URLSearchParams({
-    year: String(year),
-    month: String(month),
-  });
-  const res = await fetch(`${baseUrl}/behavior/monthly/insights?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch behavior insights: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function fetchBehaviorInsightsExtended(
-  baseUrl: string,
-  year: number,
-  month: number
-): Promise<BehaviorInsightsExtended> {
-  const params = new URLSearchParams({
-    year: String(year),
-    month: String(month),
-  });
-  const res = await fetch(`${baseUrl}/behavior/insights-completi?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch extended behavior insights: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function fetchMonthlyAIOverview(
-  baseUrl: string,
-  year: number,
-  month: number,
-  forceRefresh: boolean
-): Promise<MonthlyAIOverviewResponse> {
-  const params = new URLSearchParams({
-    year: String(year),
-    month: String(month),
-    force_refresh: String(forceRefresh),
-  });
-  const res = await fetch(`${baseUrl}/behavior/monthly/ai-overview?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch monthly AI overview: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function updateMonthlyChecklist(
-  baseUrl: string,
-  year: number,
-  month: number,
-  checklist: MonthlyChecklistBlock
-): Promise<MonthlyChecklistBlock> {
-  const params = new URLSearchParams({
-    year: String(year),
-    month: String(month),
-  });
-  const res = await fetch(
-    `${baseUrl}/behavior/monthly/ai-overview/checklist?${params.toString()}`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(checklist),
-    }
-  );
-  if (!res.ok) {
-    throw new Error(`Failed to update checklist: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function runMoneyCoach(
-  baseUrl: string,
-  year: number,
-  month: number,
-  note?: string,
-  dryRun = false
-): Promise<MoneyCoachResponse> {
-  const res = await fetch(`${baseUrl}/money-coach/run`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      year,
-      month,
-      note: note || null,
-      dry_run: dryRun,
-    }),
-  });
-  if (!res.ok) {
-    const payload = await res.json().catch(() => ({}));
-    const detail = typeof payload.detail === "string" ? payload.detail : null;
-    throw new Error(detail || `Money Coach failed: ${res.status}`);
-  }
-  return res.json();
-}
-
 export type TagSuggestion = {
   transaction_id: number;
   suggested_tags: string[];
@@ -774,6 +571,125 @@ export async function reassignMerchantCategory(
   if (!res.ok) {
     const payload = await res.json().catch(() => ({ detail: "Errore" }));
     throw new Error(payload.detail || "Impossibile riassegnare il merchant");
+  }
+  return res.json();
+}
+
+export type AnalysisDriver = { merchant: string; spent: number; average: number; delta: number };
+
+export type AnalysisCategory = {
+  category_id: string;
+  label: string;
+  spent: number;
+  average: number | null;
+  delta: number | null;
+  change: number | null;
+  drivers: AnalysisDriver[];
+};
+
+export type AnalysisRecurring = {
+  merchant: string;
+  category_id: string;
+  label: string;
+  amount: number;
+  interval_months: number;
+  monthly_cost: number;
+  annual_cost: number;
+  paid_last_12_months: number;
+  charges: number;
+  last_date: string | null;
+  confirmed: boolean;
+  active: boolean;
+  paid_this_month: boolean;
+  due_this_month: boolean;
+  price_change: { from: number; to: number; since: string } | null;
+};
+
+export type AnalysisMonthTotals = {
+  month: string;
+  income: number;
+  spent: number;
+  left: number;
+  rate: number | null;
+  set_aside: number;
+  has_data: boolean;
+};
+
+export type AnalysisForecast = {
+  covered_day: number;
+  spent_so_far: number;
+  recurring_due: { merchant: string; amount: number }[];
+  recurring_due_total: number;
+  variable_after_average: number;
+  expected: number;
+  low: number;
+  high: number;
+  income_so_far: number;
+  left_if_income_stops: number;
+};
+
+export type AnalysisStartingPoint = {
+  kind: "category" | "recurring" | "small";
+  title: string;
+  monthly: number;
+  annual?: number | null;
+  category_id?: string;
+  driver?: string | null;
+};
+
+export type MonthlyAnalysis = {
+  year: number;
+  month: number;
+  has_data: true;
+  coverage: { covered_day: number; days_in_month: number; complete: boolean; last_date: string };
+  baseline_months: string[];
+  summary: AnalysisMonthTotals & {
+    average_spent: number | null;
+    recurring_spent: number;
+    variable_spent: number;
+  };
+  history: AnalysisMonthTotals[];
+  categories: AnalysisCategory[];
+  recurring: AnalysisRecurring[];
+  small_purchases: {
+    limit: number;
+    count: number;
+    total: number;
+    average_same_days: number | null;
+    average_month: number | null;
+    annual_estimate: number | null;
+    merchants: { merchant: string; count: number; total: number }[];
+  };
+  forecast: AnalysisForecast | null;
+  simulator: {
+    months: string[];
+    categories: { category_id: string; label: string; monthly: number }[];
+    average_income: number | null;
+    average_left: number | null;
+  };
+  cleanup: {
+    unknown_count: number;
+    unknown_total: number;
+    transfers_count: number;
+    transfers_total: number;
+    transfers: { date: string; merchant: string; amount: number }[];
+    refunds_count: number;
+    refunds_total: number;
+  };
+  starting_points: AnalysisStartingPoint[];
+};
+
+export type MonthlyAnalysisResponse = MonthlyAnalysis | { year: number; month: number; has_data: false };
+
+export async function fetchMonthlyAnalysis(
+  baseUrl: string,
+  year: number,
+  month: number
+): Promise<MonthlyAnalysisResponse> {
+  const params = new URLSearchParams({ year: String(year), month: String(month) });
+  const res = await fetch(`${baseUrl}/analysis/monthly?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Impossibile calcolare l'analisi del mese (errore ${res.status}).`);
   }
   return res.json();
 }

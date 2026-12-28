@@ -696,7 +696,7 @@ export const FinancialPlanningPage: React.FC<FinancialPlanningPageProps> = ({
         <article className="card settings-card budget-cut-card planning-card planning-card--coach planning-tab-panel">
           <header className="settings-header planning-section-header">
             <div>
-              <p className="section-label">Money Coach</p>
+              <p className="section-label">Piano di spesa</p>
               <h3>Tagli leggeri per il mese prossimo</h3>
               <p className="settings-helper">Inserisci una spesa target: il piano usa la spesa del mese precedente come base e propone micro-tagli sulle categorie variabili.</p>
             </div>

@@ -280,17 +280,6 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(category_id) REFERENCES categories(id)
             );
-
-            CREATE TABLE IF NOT EXISTS money_coach_runs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                year INTEGER NOT NULL,
-                month INTEGER NOT NULL,
-                note TEXT,
-                snapshot_path TEXT NOT NULL,
-                response TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-
             """
         )
 

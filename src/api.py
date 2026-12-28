@@ -18,7 +18,7 @@ load_dotenv()
 from db import bootstrap_db  # noqa: E402
 
 from .api_shared import OUTPUT_DIR  # noqa: E402
-from .routers import behavior, core, ingestion, planning, summary, transactions  # noqa: E402
+from .routers import analysis, behavior, core, ingestion, planning, summary, transactions  # noqa: E402
 
 bootstrap_db()
 
@@ -41,6 +41,7 @@ app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR)), name="output")
 app.include_router(core.router)
 app.include_router(summary.router)
 app.include_router(behavior.router)
+app.include_router(analysis.router)
 app.include_router(planning.router)
 app.include_router(transactions.router)
 app.include_router(ingestion.router)

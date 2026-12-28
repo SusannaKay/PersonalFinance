@@ -1,0 +1,10 @@
+fastapi
+jinja2
+openpyxl
+pandas
+pydantic
+python-dateutil
+python-dotenv
+python-multipart
+uvicorn
+pywebview

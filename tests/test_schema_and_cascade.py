@@ -3,7 +3,7 @@ import sqlite3
 import db
 
 
-def test_init_db_creates_recurring_rules_and_money_coach_tables_directly(temp_db):
+def test_init_db_creates_recurring_rules_and_planning_tables_directly(temp_db):
     conn = sqlite3.connect(temp_db)
     tables = {
         row[0]
@@ -12,7 +12,6 @@ def test_init_db_creates_recurring_rules_and_money_coach_tables_directly(temp_db
     conn.close()
 
     assert "recurring_rules" in tables
-    assert "money_coach_runs" in tables
     assert "category_budgets" in tables
     assert "savings_objectives" in tables
     assert "objective_contributions" in tables

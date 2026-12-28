@@ -53,8 +53,6 @@ Per replicare il flusso “cerco indizi → decido una categoria” puoi mantene
 | `PERSONAL_FINANCE_PORT` | Porta API locale; default `8001` |
 | `PERSONAL_FINANCE_DB_PATH` | Path SQLite esplicito; default `bank_cleaner.db` nella root progetto |
 | `VITE_API_BASE_URL` | Base URL usata dal frontend Vite; default `http://127.0.0.1:8001` |
-| `MONEY_COACH_HERMES_CMD` | Comando Hermes usato dal Money Coach; default `hermes` |
-| `MONEY_COACH_TIMEOUT_SECONDS` | Timeout del sub-agent Money Coach; default `240` |
 Le variabili possono essere definite in `.env` (già ignorato da git).
 
 ## Utilizzo CLI
@@ -84,23 +82,34 @@ dati finanziari personali e permettono anche modifiche/cancellazioni.
 - `GET /summary/monthly` → riepilogo mese con entrate/uscite, top merchant e breakdown per categoria/tag.
 - `GET /summary/monthly/category-merchants` → merchant principali per categoria filtrata.
 - `GET /categories` / `GET /tags` → meta-dati per la UI.
-- `POST /money-coach/run` → snapshot locale del mese + sub-agent Hermes Money Coach, solo su richiesta.
+- `GET /analysis/monthly` → analisi locale del mese: confronti, ricorrenti, piccole spese, previsione, dati per il simulatore.
 - `POST /transactions/{id}/tags`, `DELETE /transactions/{id}/tags` → gestione tag.
 - `POST /merchants/reassign` → override di categoria persistente.
 - `DELETE /transactions/{id}` → elimina una transazione (soft-delete nel DB).
 
 Consulta `src/api.py` per l'elenco completo e i modelli Pydantic.
 
-## Money Coach Hermes
-La dashboard mantiene i KPI e i grafici per uso personale, ma non genera più insight AI generici all'apertura. Il blocco “Money Coach Hermes” crea uno snapshot JSON locale del mese in `output/money-coach/` e avvia Hermes con `--source money-coach` solo quando premi il bottone.
+## Pagina Analisi
+Sostituisce il vecchio Money Coach: tutto è calcolato in locale da `src/spending_analysis.py`, senza AI e senza rete.
 
-Questo conserva storico e contesto dentro Hermes/app invece di affidarsi a una chiamata diretta OpenAI senza memoria applicativa. Per testare senza chiamare il modello:
+- **Confronto**: ogni categoria rispetto alla media di fino a 3 mesi precedenti con dati. Se il mese è ancora aperto si confrontano solo gli stessi giorni.
+- **Ricorrenti**: addebiti a distanza regolare e importo simile, più le regole confermate in Pianificazione; costo annuo, aumenti di prezzo, addebiti ancora attesi.
+- **Piccole spese**: acquisti non ricorrenti fino a 10 €, con stima annua.
+- **Previsione di fine mese**: già speso + ricorrenti in arrivo + quanto si spende di solito nei giorni che restano.
+- **Simulatore**: quanto resterebbe riducendo una categoria o togliendo una ricorrenza.
 
+Non contano come spese i giroconti tra conti propri e la categoria "Investimenti & Risparmio"; non contano come entrate giroconti e rimborsi. La pagina elenca cosa ha escluso.
+
+## App per Mac
 ```bash
-curl -X POST http://127.0.0.1:8001/money-coach/run \
-  -H 'Content-Type: application/json' \
-  -d '{"year":2025,"month":12,"dry_run":true}'
+bash mac_app/build_app.sh
 ```
+Compila l'interfaccia, assembla `Personal Finance.app` con un proprio Python e la mette in Applicazioni. Serve un Mac Apple Silicon con npm e gli strumenti di sviluppo Apple.
+
+- I dati dell'app stanno in `~/Library/Application Support/PersonalFinance`. Alla prima installazione viene copiato `bank_cleaner.db` da questa cartella; dopo, i due database sono indipendenti.
+- Rilanciare lo script aggiorna l'app e non tocca i dati.
+- Il server interno ascolta solo su `127.0.0.1`, su una porta scelta a ogni avvio, e si spegne chiudendo la finestra.
+- In caso di problemi: `~/Library/Application Support/PersonalFinance/app.log`.
 
 ## Frontend React (dashboard)
 ```bash
@@ -133,6 +142,7 @@ cd frontend && npm run lint && npm run build
 ```
 ├── src/                    # Moduli core Python (ingestion, AI helper, API, report)
 ├── frontend/               # Dashboard React + Vite
+├── mac_app/                # App per Mac: finestra, lanciatore, script di assemblaggio
 ├── config/                 # Mapping colonne + cache AI
 ├── data/                   # File d’ingresso (non versionati)
 ├── output/                 # Artefatti generati (non versionati)

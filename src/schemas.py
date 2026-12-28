@@ -1,4 +1,4 @@
-"""Pydantic request/response models for the FastAPI app, grouped by domain in source order (settings, cleaning, summary, behavior/AI, money coach, budgets, recurring, savings, tags, transactions, merchants)."""
+"""Pydantic request/response models for the FastAPI app, grouped by domain in source order (settings, cleaning, summary, behavior/AI, budgets, recurring, savings, tags, transactions, merchants)."""
 from __future__ import annotations
 
 from datetime import date
@@ -113,22 +113,6 @@ class MonthlyRecapResponse(BaseModel):
     month: int
     recap_input: Dict[str, Any]
     recap: Dict[str, Any]
-
-
-class MoneyCoachRequest(BaseModel):
-    year: int
-    month: int
-    note: Optional[str] = None
-    dry_run: bool = False
-
-
-class MoneyCoachResponse(BaseModel):
-    year: int
-    month: int
-    response: str
-    snapshot_path: str
-    run_id: Optional[int] = None
-    dry_run: bool = False
 
 
 class CategoryBudgetRow(BaseModel):

@@ -1,7 +1,6 @@
 import sqlite3
 
 import db
-from src.routers.behavior import _build_money_coach_snapshot
 
 
 def test_monthly_budgets_are_persisted_and_joined_with_actuals(tmp_path, monkeypatch):
@@ -349,46 +348,3 @@ def test_confirmed_recurring_rules_are_listed_before_auto_candidates(tmp_path, m
     assert [row["merchant_clean"] for row in rows] == ["Spotify", "Big Auto"]
     assert rows[0]["is_confirmed"] is True
     assert rows[1]["is_confirmed"] is False
-
-
-
-def test_money_coach_snapshot_includes_planning_context(tmp_path, monkeypatch):
-    db_path = tmp_path / "bank.db"
-    monkeypatch.setattr(db, "DB_PATH", db_path)
-    db.init_db()
-    conn = sqlite3.connect(db_path)
-    conn.executemany(
-        """
-        INSERT INTO transactions (
-            date, merchant_raw, merchant_clean, amount, category_id, transaction_type, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        """,
-        [
-            ("2026-08-05", "Spotify", "Spotify", -12.99, "subscriptions", "expense"),
-            ("2026-08-07", "Market", "Market", -70.00, "groceries", "expense"),
-        ],
-    )
-    conn.commit()
-    conn.close()
-    db.upsert_category_budget(2026, 8, "groceries", 300.0)
-    db.upsert_recurring_rule(
-        merchant_clean="Spotify",
-        status="confirmed",
-        expected_amount=12.99,
-        expected_day=5,
-        category_id="subscriptions",
-        interval_months=1,
-    )
-    db.upsert_savings_objective(name="Fondo serenità", target_amount=1000.0)
-
-    conn = db.get_connection()
-    try:
-        snapshot = _build_money_coach_snapshot(conn, 2026, 8, "Dove posso alleggerire?")
-    finally:
-        conn.close()
-
-    assert snapshot["planning_context"]["budgets"][0]["category_id"] == "groceries"
-    assert snapshot["planning_context"]["fixed_variable_breakdown"]["fixed_expected"] == 12.99
-    assert snapshot["planning_context"]["recurring_rules"][0]["merchant_clean"] == "Spotify"
-    assert snapshot["planning_context"]["savings_objectives"][0]["name"] == "Fondo serenità"
-    assert "Dove sto perdendo più soldi" in snapshot["suggested_questions"][0]
