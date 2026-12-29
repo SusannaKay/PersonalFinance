@@ -1,155 +1,185 @@
-# Personal Finance – Bank Cleaner
+# Personal Finance
 
-Pipeline completa per normalizzare estratti conto multi-banca, ripulire i nomi dei merchant, proporre/assegnare una categoria di spesa, generare un report HTML e offrire un'API + dashboard React per esplorare i dati. Tutto gira in locale su SQLite e può sfruttare modelli LLM opzionali per aumentare la copertura.
+A Mac app that reads your bank statements, sorts every transaction into categories and shows where the money goes. No account, no cloud: everything stays on your Mac.
 
-## Funzionalità principali
-- **Ingestion intelligente**: importa CSV/Excel/HTML, memorizza i mapping delle colonne e gestisce anche l'export PayPal (`src/ingestion.py`).
-- **Pulizia merchant**: rimuove prefissi, token casuali e caratteri rumorosi, calcola metriche di leggibilità e usa cache AI opzionale (`src/merchant_cleaner.py`, `src/ai_merchant_mapper.py`).
-- **Assegnazione categorie**: combina regole salvate su DB, storico transazioni, dizionari di keyword e una knowledge base locale (`config/merchant_category_hints.json`) senza più dipendere da modelli AI (`src/category_assigner.py`).
-- **Reporting**: esporta CSV normalizzati e un report HTML con breakdown per categoria e KPI di leggibilità (`src/report.py` + `output/`).
-- **API FastAPI**: endpoint per caricamento file, riepiloghi mensili, gestione tag, override categorie e download dei dati (`src/api.py`, `run_api.py`).
-- **Dashboard React/Vite**: UI single-page per monitorare budget, categorie, trend e transazioni (`frontend/`).
+I wanted to know what I spend without typing every coffee into an app and without giving my bank login to anyone. Banks already let you download your transactions as a file, so this app starts from there.
 
-## Architettura in breve
-1. **CLI / API** caricano uno o più file dalla cartella `data/` (o upload via HTTP).
-2. Il modulo di ingestion normalizza lo schema logico e salva gli output in `output/`.
-3. Merchant cleaner + category assigner arricchiscono il DataFrame.
-4. I dati persistono in SQLite (`bank_cleaner.db`) insieme a tag e override.
-5. L'API espone riepiloghi; il frontend legge l'API locale.
+![The dashboard: payday, the month at a glance, budgets and a calendar with the daily balance](docs/dashboard.png)
 
-## Prerequisiti
-- Python 3.11+
-- Node.js 20+ + npm (per il frontend)
-- [uvicorn](https://www.uvicorn.org/) installato tramite `requirements.txt`
-- Facoltativo: chiave OpenAI compatibile per i suggerimenti AI
+*The screenshots show invented data.*
 
-## Setup backend
+> **The interface is in Italian.** It started as an app for myself. Translations are welcome: see [Translating the interface](#translating-the-interface).
+
+---
+
+## Features
+
+- **Import** statements in CSV or Excel format from any bank, plus PayPal exports. The app works out which column is the date, the description and the amount, asks when it isn't sure, and remembers the answer for the next file
+- **Clean merchant names**: `PAGAMENTO CON CARTA - CARTA*0000 … SUMUP *FORNO ROSSI` becomes `Forno Rossi`
+- **Automatic categories**, which learn from your corrections: move a merchant to another category once and the next imports follow
+- **No duplicates**: import the same statement twice, or two that overlap, and each transaction is saved once
+- **Dashboard** (*Dashboard*): the month at a glance, days to payday, budgets running hot, and a calendar with the balance of each day
+- **Planning** (*Pianificazione*): monthly budgets, recurring costs, savings goals, and light cuts to reach a spending target
+- **Analysis** (*Analisi*): comparison with your own average, subscriptions and price increases, small purchases, end-of-month forecast, and a simulator to see what a cut would leave you
+
+![The analysis page: what was spent, compared with the average, and where to start](docs/analysis.png)
+
+---
+
+## Install it on your Mac
+
+You need:
+
+- a Mac with Apple Silicon, macOS 12 or newer
+- [Node.js](https://nodejs.org) 20.19+ or 22.12+
+- Apple's command line tools: `xcode-select --install`
+
 ```bash
-python -m venv .venv
-source .venv/bin/activate   # su Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-Esempi di directory locali (non versionate):
-- `data/` → CSV/XLS originali
-- `output/` → CSV puliti + `report.html`
-- `bank_cleaner.db` → database SQLite
-- `config/mappings.json` → mapping colonne per banca
-- `config/merchant_ai_mappings.json` → cache per suggerimenti AI
-- `config/merchant_category_hints.json` → knowledge base locale di indizi merchant → categoria
-
-### Knowledge base locale per le categorie
-Per replicare il flusso “cerco indizi → decido una categoria” puoi mantenere un dizionario personalizzato in `config/merchant_category_hints.json`. Ogni chiave è una stringa (anche parziale) da cercare nel merchant ripulito, nel `merchant_raw` o nella descrizione; il valore è il relativo `category_id` (puoi usare sia gli ID inglesi sia le label italiane). Durante la pipeline `assign_category_smart` consulta prima questo file e assegna immediatamente la categoria se trova un match, senza necessità di modelli AI. Aggiornare il file significa quindi trasferire nel software gli appunti che raccogli online quando indaghi un merchant sconosciuto.
-
-## Variabili d'ambiente utili
-| Nome | Descrizione |
-| --- | --- |
-| `AI_ENABLED` | `"1"/"true"` per attivare i suggerimenti AI sui merchant |
-| `OPENAI_KEY` | API key usata da tutti i moduli AI |
-| `OPENAI_MODEL` | Modello chat completions di default (es. `gpt-4o-mini`) |
-| `OPENAI_ENDPOINT` | Endpoint compatibile OpenAI per le chiamate HTTP dirette (`ai_merchant_mapper`) |
-| `OPENAI_TAG_MODEL` | (Opzionale) override del modello per il suggerimento tag |
-| `PERSONAL_FINANCE_HOST` | Host API locale; default sicuro `127.0.0.1` |
-| `PERSONAL_FINANCE_PORT` | Porta API locale; default `8001` |
-| `PERSONAL_FINANCE_DB_PATH` | Path SQLite esplicito; default `bank_cleaner.db` nella root progetto |
-| `VITE_API_BASE_URL` | Base URL usata dal frontend Vite; default `http://127.0.0.1:8001` |
-Le variabili possono essere definite in `.env` (già ignorato da git).
-
-## Utilizzo CLI
-```bash
-# Attiva la virtualenv e poi:
-python -m src.main data/estratto1.csv data/estratto2.xlsx
-```
-Output prodotti:
-- `output/output_merged_raw.csv` → dati normalizzati
-- `output/YYYYMMDD_HHMMSS_merged_clean.csv` → dati puliti + categorie, versionati
-- `output/YYYYMMDD_HHMMSS_report.html` → report HTML versionato
-- DB aggiornato con le nuove transazioni + log AI
-
-## API FastAPI
-### Avvio
-```bash
-source .venv/bin/activate
-python run_api.py      # esegue uvicorn su http://127.0.0.1:8001 con reload
-```
-
-Per sicurezza l'API parte su localhost. Se la esponi in LAN/Tailscale con
-`PERSONAL_FINANCE_HOST=0.0.0.0`, mettila dietro autenticazione: le rotte gestiscono
-dati finanziari personali e permettono anche modifiche/cancellazioni.
-
-### Rotte principali
-- `POST /clean` → upload multiplo di file, restituisce KPI, CSV/report e sincronizza il DB.
-- `GET /summary/monthly` → riepilogo mese con entrate/uscite, top merchant e breakdown per categoria/tag.
-- `GET /summary/monthly/category-merchants` → merchant principali per categoria filtrata.
-- `GET /categories` / `GET /tags` → meta-dati per la UI.
-- `GET /analysis/monthly` → analisi locale del mese: confronti, ricorrenti, piccole spese, previsione, dati per il simulatore.
-- `POST /transactions/{id}/tags`, `DELETE /transactions/{id}/tags` → gestione tag.
-- `POST /merchants/reassign` → override di categoria persistente.
-- `DELETE /transactions/{id}` → elimina una transazione (soft-delete nel DB).
-
-Consulta `src/api.py` per l'elenco completo e i modelli Pydantic.
-
-## Pagina Analisi
-Sostituisce il vecchio Money Coach: tutto è calcolato in locale da `src/spending_analysis.py`, senza AI e senza rete.
-
-- **Confronto**: ogni categoria rispetto alla media di fino a 3 mesi precedenti con dati. Se il mese è ancora aperto si confrontano solo gli stessi giorni.
-- **Ricorrenti**: addebiti a distanza regolare e importo simile, più le regole confermate in Pianificazione; costo annuo, aumenti di prezzo, addebiti ancora attesi.
-- **Piccole spese**: acquisti non ricorrenti fino a 10 €, con stima annua.
-- **Previsione di fine mese**: già speso + ricorrenti in arrivo + quanto si spende di solito nei giorni che restano.
-- **Simulatore**: quanto resterebbe riducendo una categoria o togliendo una ricorrenza.
-
-Non contano come spese i giroconti tra conti propri e la categoria "Investimenti & Risparmio"; non contano come entrate giroconti e rimborsi. La pagina elenca cosa ha escluso.
-
-## App per Mac
-```bash
+git clone https://github.com/SusannaKay/PersonalFinance.git
+cd PersonalFinance
 bash mac_app/build_app.sh
 ```
-Compila l'interfaccia, assembla `Personal Finance.app` con un proprio Python e la mette in Applicazioni. Serve un Mac Apple Silicon con npm e gli strumenti di sviluppo Apple.
 
-- I dati dell'app stanno in `~/Library/Application Support/PersonalFinance`. Alla prima installazione viene copiato `bank_cleaner.db` da questa cartella; dopo, i due database sono indipendenti.
-- Rilanciare lo script aggiorna l'app e non tocca i dati.
-- Il server interno ascolta solo su `127.0.0.1`, su una porta scelta a ogni avvio, e si spegne chiudendo la finestra.
-- In caso di problemi: `~/Library/Application Support/PersonalFinance/app.log`.
+The script compiles the interface, downloads its own copy of Python (checked against a known fingerprint) and puts `Personal Finance.app` in Applications. It takes a few minutes and needs internet; after that the app works offline.
 
-## Frontend React (dashboard)
+To update, run `git pull` and the same script again. Your data is not touched.
+
+To uninstall, delete the app and `~/Library/Application Support/PersonalFinance`.
+
+---
+
+## Importing your statements
+
+1. Download the transactions from your bank as CSV or Excel.
+2. In the app, press **+ Importa** and choose one or more files.
+3. The first time you use a new layout, check the columns the app picked. Date, description and amount are required; currency and account can stay empty.
+
+What works:
+
+| File | Notes |
+|---|---|
+| CSV | comma-separated, UTF-8, column names in the first row |
+| `.xlsx` | first sheet, column names in the first row |
+| `.xls` | only the ones that are really an HTML table or a CSV, as many banks export them |
+| PayPal | the CSV activity report in English; only completed purchases and refunds are read |
+
+Amounts can be written in the Italian way (`1.234,56`) or the English way (`1,234.56`), in a single column with a minus sign for expenses. Dates can be `2026-03-01`, `01/03/2026` or `01-03-2026`.
+
+By default the rows of your bank statement that just say *PayPal* are skipped, because the details are in the PayPal file.
+
+### Transfers between your own accounts
+
+Moving money from one of your accounts to another is not income. Common wordings (*giroconto*, *conto deposito*…) are recognised out of the box. For bank transfers that carry your name, write it in **Settings → Nome sul conto**.
+
+### Your own merchants
+
+Correcting a category in the app is usually enough. If you want to teach it names and categories in advance, copy the examples in [`config/`](config) and edit them:
+
+- `merchant_names.json`: text found in the statement → name to show
+- `merchant_category_hints.json`: text found in the statement → category id (the ids are in [`db/__init__.py`](db/__init__.py))
+
+The app reads them from `~/Library/Application Support/PersonalFinance/config`. In development they go in `config/`, where git ignores them.
+
+---
+
+## How the numbers are calculated
+
+The Analysis page is plain arithmetic on your transactions, in [`src/spending_analysis.py`](src/spending_analysis.py). You can redo every figure by hand.
+
+- **Spending** is every outgoing amount, except transfers between your own accounts and the category *Investimenti & Risparmio*. **Income** leaves out transfers and refunds. The page lists what it left out.
+- **Your average** covers up to 3 previous months with data, looking back 6 at most. If the month is still open, only the same days of those months count.
+- **Recurring costs** are charges from the same merchant at regular intervals (from monthly to yearly) and with similar amounts, plus the ones you confirm. One that skips a turn and a half is considered over. A price increase is reported when at least two equal charges are followed by a higher one.
+- **Small purchases** are non-recurring ones up to €10. The yearly figure is your monthly average times 12.
+- **The end-of-month forecast** adds up what you have spent, the recurring costs still due, and what you usually spend in the remaining days. The range comes from the lightest and the heaviest of the months in the average.
+
+---
+
+## Privacy
+
+- Your data lives in one SQLite file: `~/Library/Application Support/PersonalFinance/bank_cleaner.db`. To back it up, copy the folder.
+- The app makes no network requests: no analytics, no external services. Only the build script goes online, to download its components.
+- The window talks to a small server inside the app that listens only on `127.0.0.1`, on a different port each time, and stops when you close the window.
+- The database is not encrypted. Anyone who can use your Mac account can read it, so keep FileVault on.
+- Each import also saves a cleaned CSV and an HTML report in the `output` folder next to the database. You can delete them.
+
+---
+
+## Development
+
+You need Python 3.12 or newer and Node.js. This part also works on Linux.
+
 ```bash
-cd frontend
-npm install
-npm run dev     # http://127.0.0.1:5173
-```
-Per collegarsi all'API locale lasciare `VITE_API_BASE_URL = http://127.0.0.1:8001` (default in `frontend/src/App.tsx`). In produzione configura reverse proxy o variabile d'ambiente nel bundler.
-
-## Workflow suggerito
-1. Copia gli estratti conto CSV/XLS in `data/`.
-2. Lancia il CLI per una pulizia veloce oppure carica i file dalla dashboard (tab Transactions → Upload).
-3. Verifica `output/report.html` e controlla il tasso di leggibilità (goal ≥ 90%).
-4. Usa la dashboard/API per correggere categorie, aggiungere tag e consultare budget/storico.
-5. Ripeti: nuovi caricamenti aggiornano automaticamente DB e grafici.
-
-## Test e qualità
-```bash
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-dev.txt
-python -m pytest -q
-cd frontend && npm run lint && npm run build
+pip install -r requirements.txt -r requirements-dev.txt
+(cd frontend && npm ci)
 ```
 
-- `tests/test_readability_threshold.py` → script manuale che assicura ≥ 90% di merchant leggibili basandosi sui CSV in `data/`.
-- `tests/test_transaction_type.py` → protegge la distinzione expense / income / refund / transfer.
-- `tests/test_analytics_transaction_type.py` → evita che giroconti/rimborsi gonfino le entrate.
+Try it with invented data:
 
-## Struttura cartelle (principali)
-```
-├── src/                    # Moduli core Python (ingestion, AI helper, API, report)
-├── frontend/               # Dashboard React + Vite
-├── mac_app/                # App per Mac: finestra, lanciatore, script di assemblaggio
-├── config/                 # Mapping colonne + cache AI
-├── data/                   # File d’ingresso (non versionati)
-├── output/                 # Artefatti generati (non versionati)
-├── tests/                  # Script manuali/di supporto
-├── bank_cleaner.db         # SQLite
-└── run_api.py              # Entrypoint FastAPI
+```bash
+python scripts/demo_data.py demo.db
+PERSONAL_FINANCE_DB_PATH=demo.db ./start-dev.sh
 ```
 
-## Note su dati sensibili
-Questa repo è pensata per dati personali: tieni `data/`, `output/`, `.env` e `bank_cleaner.db` fuori da git (già gestito in `.gitignore`). Prima di pubblicare screenshot o CSV puliti, maschera importi e merchant sensibili.
+`start-dev.sh` starts the API on `http://127.0.0.1:8001` (interactive docs at `/docs`) and the interface on `http://127.0.0.1:5173`, both with auto-reload. Without `PERSONAL_FINANCE_DB_PATH` the database is `bank_cleaner.db` in the project folder. Settings can also go in a `.env` file: see [`.env.example`](.env.example).
+
+Before opening a pull request:
+
+```bash
+python -m pytest
+ruff check .
+(cd frontend && npm run lint && npm run build)
+```
+
+The API has no login. Don't expose it outside your computer.
+
+### Translating the interface
+
+There is no translation system yet, and adding one would be a great first contribution. The Italian texts are in:
+
+- `frontend/src/App.tsx` and `frontend/src/components/`: pages, buttons, messages
+- `frontend/src/utils/formatting.ts`: month names, number and currency format
+- `db/__init__.py`: names of the default categories
+- `src/spending_analysis.py` and `db/budgets.py`: sentences written by the analysis and the budget suggestions
+- `mac_app/`: messages of the build script
+
+The words used to recognise transfers, refunds and categories are Italian too (`db/__init__.py`, `src/category_assigner.py`). Keywords for other countries are welcome.
+
+### Project structure
+
+```text
+PersonalFinance/
+├── src/                      import, analysis and API
+│   ├── ingestion.py          reads CSV, Excel and HTML statements
+│   ├── ingestion_paypal.py   PayPal exports
+│   ├── merchant_cleaner.py   readable merchant names
+│   ├── category_assigner.py  rules, history, keywords
+│   ├── spending_analysis.py  the Analysis page
+│   ├── report.py             HTML report of each import
+│   └── routers/              one module per group of endpoints
+├── db/                       SQLite schema and queries, one module per topic
+├── analytics.py              monthly summary for the dashboard
+├── frontend/                 interface: React, TypeScript, Vite
+├── mac_app/                  window, launcher and build script of the Mac app
+├── config/                   examples for your own merchants
+├── scripts/demo_data.py      invented data
+└── tests/
+```
+
+---
+
+## Things to know
+
+- **Built for Italian banks and euros.** Other statements import fine, but the automatic categories know mostly Italian merchants, and amounts are always shown in euros.
+- **Mac with Apple Silicon only** for the packaged app. The development version runs wherever Python and Node.js do.
+- **Not signed with an Apple developer account.** Built on your own Mac it opens normally. Copied to another Mac, macOS may refuse to open it: build it there instead.
+- The Dashboard counts every outgoing amount as an expense, including transfers to your own accounts. The Analysis page leaves them out, so the two totals can differ.
+- I built it with a lot of help from AI, which wrote much of the code. The app itself uses no AI.
+- It describes your spending. It is not financial advice.
+
+---
+
+## License
+
+[MIT](LICENSE)
