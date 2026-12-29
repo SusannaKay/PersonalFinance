@@ -99,6 +99,7 @@ export type SavingsObjective = {
 
 export type AppSettings = {
   payday_day: number;
+  account_holder: string;
 };
 
 export async function fetchAppSettings(baseUrl: string): Promise<AppSettings> {

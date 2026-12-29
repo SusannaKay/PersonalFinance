@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { CategoryInfo } from "../../api";
+import type { AppSettings, CategoryInfo } from "../../api";
 import { SkeletonList } from "../common/Skeleton";
 
 const TYPE_OPTIONS = [
@@ -22,7 +22,8 @@ type CategoriesSettingsPageProps = {
   onDeleteCategory: (categoryId: string) => Promise<void>;
   paydayDay: number;
   settingsError: string | null;
-  onSavePaydayDay: (day: number) => Promise<void>;
+  accountHolder: string;
+  onSaveSettings: (changes: Partial<AppSettings>) => Promise<void>;
 };
 
 export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
@@ -34,7 +35,8 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
   onDeleteCategory,
   paydayDay,
   settingsError,
-  onSavePaydayDay,
+  accountHolder,
+  onSaveSettings,
 }) => {
   const [draftLabels, setDraftLabels] = useState<Record<string, string>>({});
   const [newLabel, setNewLabel] = useState("");
@@ -45,6 +47,8 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [paydayDraft, setPaydayDraft] = useState(String(paydayDay));
   const [savingPayday, setSavingPayday] = useState(false);
+  const [holderDraft, setHolderDraft] = useState(accountHolder);
+  const [savingHolder, setSavingHolder] = useState(false);
 
   const sortedCategories = useMemo(
     () => [...categories].sort((a, b) => a.label.localeCompare(b.label, "it", { sensitivity: "base" })),
@@ -65,6 +69,23 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
     setPaydayDraft(String(paydayDay));
   }, [paydayDay]);
 
+  useEffect(() => {
+    setHolderDraft(accountHolder);
+  }, [accountHolder]);
+
+  const handleSaveHolder = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLocalError(null);
+    setSavingHolder(true);
+    try {
+      await onSaveSettings({ account_holder: holderDraft.trim() });
+    } catch (err) {
+      setLocalError((err as Error).message || "Impossibile salvare il nome.");
+    } finally {
+      setSavingHolder(false);
+    }
+  };
+
   const handleSavePayday = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const day = Number(paydayDraft);
@@ -75,7 +96,7 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
     setLocalError(null);
     setSavingPayday(true);
     try {
-      await onSavePaydayDay(day);
+      await onSaveSettings({ payday_day: day });
     } catch (err) {
       setLocalError((err as Error).message || "Impossibile salvare il giorno di paga.");
     } finally {
@@ -186,6 +207,24 @@ export const CategoriesSettingsPage: React.FC<CategoriesSettingsPageProps> = ({
           </p>
           <button type="submit" className="primary-button" disabled={savingPayday}>
             {savingPayday ? "Salvataggio..." : "Salva giorno di paga"}
+          </button>
+        </form>
+
+        <form className="settings-form payday-settings-form" onSubmit={handleSaveHolder}>
+          <label>
+            Nome sul conto
+            <input
+              value={holderDraft}
+              onChange={(event) => setHolderDraft(event.target.value)}
+              placeholder="Mario Rossi"
+              autoComplete="off"
+            />
+          </label>
+          <p className="settings-helper payday-settings-helper">
+            Serve a riconoscere i bonifici tra i tuoi conti, che non sono né spese né entrate. Resta su questo Mac.
+          </p>
+          <button type="submit" className="primary-button" disabled={savingHolder}>
+            {savingHolder ? "Salvataggio..." : "Salva nome"}
           </button>
         </form>
 

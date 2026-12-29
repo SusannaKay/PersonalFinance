@@ -214,7 +214,7 @@ const App: React.FC = () => {
     dailyTransactionsLoading,
     dailyTransactionsError,
     refreshSummaryOnly,
-    handleSavePaydayDay,
+    handleSaveSettings,
     handleCalendarDateSelect,
     closeDailyTransactions,
   } = useMonthlySummary(API_BASE_URL, summaryYear, summaryMonth);
@@ -506,6 +506,8 @@ const App: React.FC = () => {
     (row) => row.category_id === "unknown"
   )?.amount_sum;
 
+  const accountInitial = appSettings.account_holder.trim().charAt(0).toUpperCase();
+
   const burnRate = totalIncome === 0 ? 0 : totalExpenses / totalIncome;
   const zeroSpendDays = summaryData?.zero_spend_days ?? 0;
   const estimatedSaved = summaryData?.estimated_zero_spend_saving ?? 0;
@@ -593,7 +595,7 @@ const App: React.FC = () => {
           <button type="button" className="nav-quick-add" onClick={handleOpenUploadDialog}>
             + Importa
           </button>
-          <div className="avatar">S</div>
+          {accountInitial && <div className="avatar">{accountInitial}</div>}
         </div>
       </header>
 
@@ -776,7 +778,8 @@ const App: React.FC = () => {
               onDeleteCategory={handleDeleteCategory}
               paydayDay={appSettings.payday_day}
               settingsError={settingsError}
-              onSavePaydayDay={handleSavePaydayDay}
+              accountHolder={appSettings.account_holder}
+              onSaveSettings={handleSaveSettings}
             />
           </section>
         ) : activeNav === "Pianificazione" ? (

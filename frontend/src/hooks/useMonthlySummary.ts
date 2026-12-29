@@ -31,7 +31,7 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
   const [availableYears, setAvailableYears] = useState<number[]>([]);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryData, setSummaryData] = useState<MonthlySummary | null>(null);
-  const [appSettings, setAppSettings] = useState<AppSettings>({ payday_day: 1 });
+  const [appSettings, setAppSettings] = useState<AppSettings>({ payday_day: 1, account_holder: "" });
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [dailyTransactions, setDailyTransactions] = useState<DailyTransactionsResponse | null>(null);
   const [dailyTransactionsLoading, setDailyTransactionsLoading] = useState(false);
@@ -76,9 +76,9 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
     }
   }, [apiBaseUrl]);
 
-  const handleSavePaydayDay = useCallback(
-    async (day: number) => {
-      const payload = await saveAppSettings(apiBaseUrl, { payday_day: day });
+  const handleSaveSettings = useCallback(
+    async (changes: Partial<AppSettings>) => {
+      const payload = await saveAppSettings(apiBaseUrl, changes);
       setAppSettings(payload);
       setSettingsError(null);
     },
@@ -137,8 +137,7 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
     dailyTransactionsLoading,
     dailyTransactionsError,
     refreshSummaryOnly,
-    refreshAppSettings,
-    handleSavePaydayDay,
+    handleSaveSettings,
     handleCalendarDateSelect,
     closeDailyTransactions,
   };

@@ -9,10 +9,12 @@ from pydantic import BaseModel
 
 class AppSettingsResponse(BaseModel):
     payday_day: int = 1
+    account_holder: str = ""
 
 
 class AppSettingsMutation(BaseModel):
     payday_day: Optional[int] = None
+    account_holder: Optional[str] = None
 
 
 class CategoryBreakdown(BaseModel):

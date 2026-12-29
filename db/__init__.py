@@ -80,8 +80,6 @@ TRANSFER_KEYWORDS = {
     "conto deposito",
     "conto risparmi",
     "prelievo da pocket",
-    "bon.da mario rossi",
-    "mario rossi inviato",
     "trasferimento",
     "transfer",
 }
@@ -100,6 +98,17 @@ REFUND_KEYWORDS = {
     "cashback",
     "riaccredito",
 }
+
+
+# Diciture con cui le banche italiane indicano un bonifico da o verso se stessi.
+OWN_TRANSFER_PATTERNS = ("bon.da {name}", "{name} inviato")
+
+
+def own_transfer_keywords(account_holder: object) -> set[str]:
+    """Keywords that mark a transfer between accounts of the same holder."""
+
+    name = " ".join(str(account_holder or "").lower().split())
+    return {pattern.format(name=name) for pattern in OWN_TRANSFER_PATTERNS} if name else set()
 
 
 def _transaction_text(*parts: object) -> str:
@@ -126,6 +135,7 @@ def classify_transaction_type(
     merchant_raw: object = "",
     category_id: object = "",
     source: object = "",
+    own_keywords: Iterable[str] = (),
 ) -> str:
     """Classify a transaction as expense, income, refund, or transfer."""
 
@@ -139,7 +149,7 @@ def classify_transaction_type(
         return "transfer"
     if any(keyword in text for keyword in REFUND_KEYWORDS):
         return "refund"
-    if any(keyword in text for keyword in TRANSFER_KEYWORDS):
+    if any(keyword in text for keyword in (*TRANSFER_KEYWORDS, *own_keywords)):
         return "transfer"
     return "income"
 
@@ -357,6 +367,14 @@ def _read_excluded_import_merchants(conn: sqlite3.Connection) -> set[str]:
     return set(DEFAULT_EXCLUDED_IMPORT_MERCHANTS)
 
 
+def get_account_holder(conn: sqlite3.Connection) -> str:
+    """Name on the user's own accounts, or an empty string when not set."""
+
+    _ensure_app_settings_table(conn)
+    row = conn.execute("SELECT value FROM app_settings WHERE key = 'account_holder'").fetchone()
+    return str(row[0]) if row else ""
+
+
 def _ensure_category_exists(cur: sqlite3.Cursor, category_id: str) -> None:
     label = CATEGORIES.get(category_id)
     if not label:
@@ -566,6 +584,7 @@ def get_app_settings() -> Dict[str, Any]:
         else:
             settings[key] = value
     settings.setdefault("payday_day", 1)
+    settings.setdefault("account_holder", "")
     settings.setdefault("excluded_import_merchants", list(DEFAULT_EXCLUDED_IMPORT_MERCHANTS))
     return settings
 
@@ -573,6 +592,7 @@ def get_app_settings() -> Dict[str, Any]:
 def update_app_settings(
     *,
     payday_day: Optional[int] = None,
+    account_holder: Optional[str] = None,
     excluded_import_merchants: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     updates: Dict[str, str] = {}
@@ -580,6 +600,8 @@ def update_app_settings(
         if payday_day < 1 or payday_day > 31:
             raise ValueError("Il giorno di paga deve essere tra 1 e 31")
         updates["payday_day"] = str(payday_day)
+    if account_holder is not None:
+        updates["account_holder"] = " ".join(account_holder.split())
     if excluded_import_merchants is not None:
         normalized_merchants = sorted(
             {str(item).strip().lower() for item in excluded_import_merchants if str(item).strip()}

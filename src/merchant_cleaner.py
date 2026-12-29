@@ -1,14 +1,19 @@
 """Turns the raw description of a bank movement into a readable merchant name.
 
-The cleaning logic focuses on readable merchant names, stripping prefixes,
-noise, and random identifiers before mapping to canonical names. Keeping this
-module generic ensures it can evolve independently of any specific bank feed."""
+Prefixes, card numbers and other noise are stripped, then the result is matched
+against known names: the built-in ones and those in config/merchant_names.json.
+"""
 
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Dict, Optional
 
+
+NAMES_PATH = Path("config/merchant_names.json")
 
 # Common prefixes and suffixes found in raw statements. Stored uppercase for a
 # quick case-insensitive comparison.
@@ -84,6 +89,19 @@ KNOWN_MERCHANTS: Dict[str, str] = {
     "sumup": "SumUp",
     "openai": "OpenAI",
 }
+
+
+@lru_cache(maxsize=1)
+def _known_merchants() -> Dict[str, str]:
+    """Built-in names plus the user's own, read from config/merchant_names.json."""
+
+    try:
+        own = json.loads(NAMES_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        own = {}
+    if not isinstance(own, dict):
+        own = {}
+    return {**KNOWN_MERCHANTS, **{str(needle).strip().lower(): str(name) for needle, name in own.items() if str(needle).strip()}}
 
 
 def _normalize_casing(value: str) -> str:
@@ -169,7 +187,7 @@ def clean_merchant(merchant_raw: str) -> str:
         return ""
 
     working_lower = working.lower()
-    for needle, canonical in KNOWN_MERCHANTS.items():
+    for needle, canonical in _known_merchants().items():
         if needle in working_lower:
             return canonical
 

@@ -38,7 +38,9 @@ def read_app_settings() -> AppSettingsResponse:
 @router.put("/settings", response_model=AppSettingsResponse)
 def put_app_settings(payload: AppSettingsMutation) -> AppSettingsResponse:
     try:
-        settings = update_app_settings(payday_day=payload.payday_day)
+        settings = update_app_settings(
+            payday_day=payload.payday_day, account_holder=payload.account_holder
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return AppSettingsResponse(**settings)

@@ -1,6 +1,12 @@
+import os
+import tempfile
+
 import pytest
 
-import db
+# Importing the API creates the database: keep it away from the real one.
+os.environ["PERSONAL_FINANCE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="pf-tests-"), "bank.db")
+
+import db  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

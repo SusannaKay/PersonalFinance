@@ -17,7 +17,13 @@ from datetime import date, datetime
 from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from db import REFUND_KEYWORDS, TRANSFER_KEYWORDS, get_category_label
+from db import (
+    REFUND_KEYWORDS,
+    TRANSFER_KEYWORDS,
+    get_account_holder,
+    get_category_label,
+    own_transfer_keywords,
+)
 
 BASELINE_MONTHS = 3
 BASELINE_LOOKBACK = 6
@@ -77,7 +83,9 @@ def _parse_day(value: object) -> Optional[date]:
         return None
 
 
-def _classify(amount: float, transaction_type: str, category_id: str, text: str, is_rule: bool) -> Optional[str]:
+def _classify(
+    amount: float, transaction_type: str, category_id: str, text: str, is_rule: bool, outgoing_keywords: Iterable[str]
+) -> Optional[str]:
     if amount > 0:
         if transaction_type in {"income", "refund", "transfer"}:
             return transaction_type
@@ -87,7 +95,7 @@ def _classify(amount: float, transaction_type: str, category_id: str, text: str,
     if transaction_type == "transfer":
         return "transfer"
     # Una ricorrenza confermata dall'utente è sempre una spesa.
-    if not is_rule and any(word in text for word in OUTGOING_TRANSFER_KEYWORDS):
+    if not is_rule and any(word in text for word in outgoing_keywords):
         return "transfer"
     if category_id in SAVINGS_CATEGORIES:
         return "saved"
@@ -95,6 +103,7 @@ def _classify(amount: float, transaction_type: str, category_id: str, text: str,
 
 
 def load_movements(conn, rules: Dict[str, Dict[str, Any]]) -> List[Movement]:
+    outgoing_keywords = OUTGOING_TRANSFER_KEYWORDS | own_transfer_keywords(get_account_holder(conn))
     rows = conn.execute(
         """
         SELECT id, date, merchant_clean, merchant_raw, amount, category_id, transaction_type
@@ -117,6 +126,7 @@ def load_movements(conn, rules: Dict[str, Dict[str, Any]]) -> List[Movement]:
             category_id,
             f"{merchant} {raw}".lower(),
             bool(rule and rule["status"] == "confirmed"),
+            outgoing_keywords,
         )
         if kind is not None:
             movements.append(Movement(int(row["id"]), day, merchant, raw, float(row["amount"]), category_id, kind))

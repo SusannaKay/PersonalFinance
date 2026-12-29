@@ -16,9 +16,11 @@ from . import (
     _normalize_date,
     _read_excluded_import_merchants,
     classify_transaction_type,
+    get_account_holder,
     get_connection,
     is_internal_account_movement,
     logger,
+    own_transfer_keywords,
 )
 from .merchants import set_merchant_category_rule
 
@@ -52,6 +54,7 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
         cur = conn.cursor()
         _ensure_override_table(conn)
         excluded_merchants = _read_excluded_import_merchants(conn)
+        own_keywords = own_transfer_keywords(get_account_holder(conn))
         cur.execute("SELECT merchant_clean, category_id FROM merchant_category_overrides")
         overrides = {row[0]: row[1] for row in cur.fetchall()}
         cur.execute(
@@ -143,6 +146,7 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
                         merchant_raw=merchant_raw,
                         category_id=category_id,
                         source=source_value,
+                        own_keywords=own_keywords,
                     ),
                     _clean_text(row.get("source_file")),
                     source_value,
