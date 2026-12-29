@@ -10,7 +10,6 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
-import shutil
 import socket
 import sys
 import threading
@@ -33,16 +32,7 @@ def prepare_environment() -> None:
     os.chmod(DATA_DIR, 0o700)
     # Il codice usa percorsi relativi per config/ e output/: la cartella dati è la base.
     os.chdir(DATA_DIR)
-    Path("config").mkdir(exist_ok=True)
-    for source in (APP_DIR / "config").glob("*.json"):
-        target = Path("config") / source.name
-        if not target.exists():
-            shutil.copyfile(source, target)
     os.environ["PERSONAL_FINANCE_DB_PATH"] = str(DATA_DIR / "bank_cleaner.db")
-    # Nell'app nessun servizio AI: niente chiavi, niente chiamate esterne.
-    os.environ["AI_ENABLED"] = "0"
-    os.environ["OPENAI_KEY"] = ""
-    os.environ["OPENAI_API_KEY"] = ""
 
 
 def build_app():

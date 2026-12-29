@@ -71,8 +71,6 @@ say "Installo i componenti (un paio di minuti)"
 
 say "Assemblo l'app"
 cp -R "$SOURCE/src" "$SOURCE/db" "$SOURCE/analytics.py" "$RESOURCES/app/"
-mkdir -p "$RESOURCES/app/config"
-cp "$SOURCE"/config/*.json "$RESOURCES/app/config/"
 cp -R "$SOURCE/frontend/dist" "$RESOURCES/app/frontend/dist"
 cp "$SOURCE/mac_app/desktop.py" "$SOURCE/mac_app/migrate.py" "$RESOURCES/app/mac_app/"
 cp "$SOURCE/mac_app/AppIcon.icns" "$RESOURCES/AppIcon.icns"

@@ -3,7 +3,6 @@ import { fetchAppSettings, fetchTransactionsByDate, saveAppSettings } from "../a
 import type { AppSettings, DailyTransactionsResponse } from "../api";
 
 type MonthlyCategorySummary = { category_id: string; label: string; amount_sum: number };
-type TagSummary = { tag: string; amount_sum: number };
 type TopMerchant = { merchant_clean: string; total_spent: number; transactions_count: number };
 type DailyExpense = { date: string; amount: number };
 type DailyNet = { date: string; amount: number };
@@ -15,7 +14,6 @@ export type MonthlySummary = {
   total_expenses: number;
   net: number;
   by_category: MonthlyCategorySummary[];
-  by_tag: TagSummary[];
   top_merchants: TopMerchant[];
   spending_days?: number;
   zero_spend_days?: number;
@@ -24,19 +22,10 @@ export type MonthlySummary = {
   daily_net?: DailyNet[];
 };
 
-type ZeroSpendGoal = {
-  year: number;
-  month: number;
-  zero_spend_days_target: number | null;
-};
-
 /**
- * Owns the monthly summary, available years, app settings (payday), the
- * zero-spend goal, and the daily-transactions drill-down modal. Does NOT
- * own year/month themselves (App.tsx does, since every other domain hook
- * needs them as a constructor parameter) and does NOT orchestrate the
- * cross-domain refresh (budgets/recurring/savings objectives) — that stays
- * in App.tsx, which is the natural place for coordinating multiple hooks.
+ * Monthly summary, available years, app settings and the transactions of a
+ * single day. The selected month lives in App.tsx, which also refreshes the
+ * other domains (budgets, recurring costs, objectives).
  */
 export function useMonthlySummary(apiBaseUrl: string, year: number, month: number) {
   const [availableYears, setAvailableYears] = useState<number[]>([]);
@@ -44,7 +33,6 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
   const [summaryData, setSummaryData] = useState<MonthlySummary | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>({ payday_day: 1 });
   const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [zeroSpendTarget, setZeroSpendTarget] = useState<number | null>(null);
   const [dailyTransactions, setDailyTransactions] = useState<DailyTransactionsResponse | null>(null);
   const [dailyTransactionsLoading, setDailyTransactionsLoading] = useState(false);
   const [dailyTransactionsError, setDailyTransactionsError] = useState<string | null>(null);
@@ -69,27 +57,11 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
     return payload.years ?? [];
   }, [apiBaseUrl]);
 
-  const fetchZeroSpendGoal = useCallback(async (): Promise<number | null> => {
-    const response = await fetch(
-      `${apiBaseUrl}/behavior/goals/zero-spend?year=${year}&month=${month}`
-    );
-    if (!response.ok) {
-      return null;
-    }
-    const payload = (await response.json()) as ZeroSpendGoal;
-    const value = payload?.zero_spend_days_target;
-    return typeof value === "number" ? value : null;
-  }, [apiBaseUrl, year, month]);
-
   const refreshSummaryOnly = useCallback(async () => {
-    const [summary, goal] = await Promise.all([
-      fetchMonthlySummary(),
-      fetchZeroSpendGoal().catch(() => null),
-    ]);
+    const summary = await fetchMonthlySummary();
     setSummaryData(summary);
-    setZeroSpendTarget(goal);
     return summary;
-  }, [fetchMonthlySummary, fetchZeroSpendGoal]);
+  }, [fetchMonthlySummary]);
 
   const refreshAppSettings = useCallback(async () => {
     try {
@@ -161,14 +133,9 @@ export function useMonthlySummary(apiBaseUrl: string, year: number, month: numbe
     setSummaryData,
     appSettings,
     settingsError,
-    zeroSpendTarget,
-    setZeroSpendTarget,
     dailyTransactions,
     dailyTransactionsLoading,
     dailyTransactionsError,
-    fetchMonthlySummary,
-    refreshAvailableYears,
-    fetchZeroSpendGoal,
     refreshSummaryOnly,
     refreshAppSettings,
     handleSavePaydayDay,

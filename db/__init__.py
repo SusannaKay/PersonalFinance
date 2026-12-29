@@ -1,19 +1,11 @@
-"""Simple SQLite helpers for storing cleaned bank transactions.
+"""SQLite storage: connection, schema, categories and settings.
 
-This package used to be a single ~2000 line db.py module. It is now split by
-domain (see merchants.py, transactions.py, tags.py, budgets.py, recurring.py,
-savings.py, ai_overview.py), but the cross-cutting core (connection handling,
-schema, category cache) stays here in __init__.py on purpose: get_connection()
-reads DB_PATH from this module's own globals, and every test in tests/ relies
-on `monkeypatch.setattr(db, "DB_PATH", ...)` swapping that exact attribute.
-If DB_PATH/get_connection lived in a submodule instead, that monkeypatch
-would silently stop working (it would patch the package's attribute while
-get_connection() kept reading its own module's, un-patched, DB_PATH) and
-tests would fall back to touching the real database.
+Each domain has its own module (transactions, merchants, budgets, recurring,
+savings). DB_PATH and get_connection() stay here because every module, and the
+tests that point the app at a temporary database, look them up on this package.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import os
@@ -42,6 +34,7 @@ BASE_CATEGORIES = {
     "shopping": "Shopping & Extra",
     "pets": "Animali",
     "subscriptions": "Ricorrenze & Abbonamenti",
+    "ristoranti-delivery": "Ristoranti & Delivery",
     "entertainment": "Intrattenimento & Tempo libero",
     "travel": "Viaggi",
     "work": "Lavoro / Formazione",
@@ -79,7 +72,7 @@ CATEGORY_ALIAS_TO_ID = {
     "other": "unknown",
 }
 
-RULE_SOURCES = {"user", "auto", "ai"}
+RULE_SOURCES = {"user", "auto"}
 
 TRANSFER_KEYWORDS = {
     "giroconto",
@@ -209,29 +202,6 @@ def init_db() -> None:
                 FOREIGN KEY(category_id) REFERENCES categories(id)
             );
 
-            CREATE TABLE IF NOT EXISTS monthly_ai_overview (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                year INTEGER NOT NULL,
-                month INTEGER NOT NULL,
-                insight TEXT NOT NULL,
-                recap TEXT NOT NULL,
-                checklist TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(year, month)
-            );
-
-            CREATE TABLE IF NOT EXISTS behavior_goals (
-                user_id TEXT NOT NULL DEFAULT 'default',
-                year INTEGER NOT NULL,
-                month INTEGER NOT NULL,
-                goal_type TEXT NOT NULL,
-                target_value INTEGER NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(user_id, year, month, goal_type)
-            );
-
             CREATE TABLE IF NOT EXISTS category_budgets (
                 year INTEGER NOT NULL,
                 month INTEGER NOT NULL,
@@ -330,12 +300,7 @@ def init_db() -> None:
 
 
 def bootstrap_db() -> None:
-    """Initialize the schema and refresh the in-memory category cache.
-
-    This is the single entrypoint application processes should call once at
-    startup (the FastAPI server and the CLI), instead of relying on import-time
-    side effects that fire on every bare `import db` (including in tests).
-    """
+    """Create missing tables and load the categories. Called once at startup."""
 
     init_db()
     reload_categories_from_db()
@@ -573,16 +538,6 @@ def category_exists(category_id: str) -> bool:
     return category_id in CATEGORIES
 
 
-def _ensure_moneycoach_feature_tables(conn: sqlite3.Connection) -> None:
-    """Deprecated: all schema creation now lives in init_db(). Kept as a thin
-    alias so existing defensive call sites keep working during the transition
-    to a single schema entrypoint. The `conn` argument is unused: init_db()
-    opens and commits on its own connection, which is safe to call here since
-    callers invoke this before starting a write transaction on their own conn.
-    """
-    init_db()
-
-
 def get_app_settings() -> Dict[str, Any]:
     conn = get_connection()
     try:
@@ -706,17 +661,10 @@ from .merchants import (  # noqa: E402
     set_merchant_category_override,
 )
 from .transactions import (  # noqa: E402
-    get_transaction_by_id,
     save_transactions_from_df,
     update_transactions_category,
     delete_transaction,
     get_category_monthly_trend,
-)
-from .tags import (  # noqa: E402
-    ensure_tag,
-    add_tag_to_transaction,
-    remove_tag_from_transaction,
-    archive_tag,
 )
 from .budgets import (  # noqa: E402
     upsert_category_budget,
@@ -727,7 +675,6 @@ from .budgets import (  # noqa: E402
 )
 from .recurring import (  # noqa: E402
     upsert_recurring_rule,
-    delete_recurring_rule,
     get_fixed_variable_breakdown,
     get_recurring_expense_candidates,
 )
@@ -737,39 +684,3 @@ from .savings import (  # noqa: E402
     add_objective_contribution,
     delete_savings_objective,
 )
-from .ai_overview import (  # noqa: E402
-    get_monthly_ai_overview,
-    upsert_monthly_ai_overview,
-    upsert_behavior_goal,
-    get_behavior_goal,
-)
-
-
-def _load_csv(path: Path) -> pd.DataFrame:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    return pd.read_csv(path)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="bank-cleaner DB helper")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    sub.add_parser("init", help="Initialise the SQLite database and seed categories")
-
-    import_parser = sub.add_parser(
-        "import_csv", help="Import cleaned transactions from a CSV"
-    )
-    import_parser.add_argument("csv_path", type=Path)
-
-    args = parser.parse_args()
-
-    if args.command == "init":
-        bootstrap_db()
-        print("Database initialised at", DB_PATH)
-    elif args.command == "import_csv":
-        df = _load_csv(args.csv_path)
-        inserted, skipped = save_transactions_from_df(df)
-        print(
-            f"Import completed. Inserted {inserted} transactions, skipped {skipped} duplicates."
-        )

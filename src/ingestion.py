@@ -1,13 +1,12 @@
-"""Ingestion utilities for the bank-cleaner data engine.
+"""Reads bank statements (CSV, Excel, HTML saved as Excel, PayPal exports).
 
-This module focuses on normalizing raw CSV statements into the logical schema.
-It remains UI-agnostic so that future interfaces (CLI, API, etc.) can simply
-call ``load_and_normalize`` and receive a clean DataFrame."""
-
+``load_and_normalize`` returns one DataFrame with the columns of
+``schema_logical``. The columns chosen for each statement layout are remembered
+in config/mappings.json, so the app asks only the first time.
+"""
 from __future__ import annotations
 
 import json
-import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -125,36 +124,6 @@ def get_mapping_setup(
     }
 
 
-def _prompt_for_column(field: str, columns: List[str], optional: bool) -> Optional[str]:
-    if optional and not sys.stdin.isatty():
-        return None
-    if not optional and not sys.stdin.isatty():
-        raise ValueError(
-            f"A column for '{field}' is required and could not be inferred from headers: {columns}"
-        )
-    prompt = (
-        f"Which column is the {field}? Available: {columns}. "
-        + ("Press Enter to skip if unavailable: " if optional else "Pick one: ")
-    )
-    while True:
-        try:
-            response = input(prompt).strip()
-        except EOFError:
-            if optional:
-                return None
-            raise ValueError(
-                f"A column for '{field}' is required and could not be inferred from headers: {columns}"
-            )
-        if not response and optional:
-            return None
-        for col in columns:
-            if _normalize_label(col) == _normalize_label(response):
-                return col
-        if optional and not response:
-            return None
-        print("Unrecognized column. Please type one of the available headers.")
-
-
 def _matches_candidate(label: str, candidate: str) -> bool:
     label_clean = label.replace(" ", "")
     candidate_clean = candidate.replace(" ", "")
@@ -165,40 +134,6 @@ def _matches_candidate(label: str, candidate: str) -> bool:
         or label in candidate
         or candidate_clean in label_clean
     )
-
-
-def infer_mapping(
-    columns: List[str],
-    mappings_store: Dict[str, Dict[str, str]],
-    require_optional_setup: bool = False,
-) -> Dict[str, str]:
-    """Infer a logical-to-source column mapping, prompting the user if needed."""
-
-    signature = _header_signature(columns)
-    if signature in mappings_store:
-        mapping = {**_infer_candidate_mapping(columns), **dict(mappings_store[signature])}
-    else:
-        mapping = _infer_candidate_mapping(columns)
-
-    for field in LOGICAL_COLUMNS:
-        if field == "source_file":
-            continue
-        if field in mapping and (mapping[field] == "" or mapping[field] in columns):
-            continue
-        is_optional = field not in REQUIRED_FIELDS
-        if is_optional and require_optional_setup:
-            continue
-        selection = _prompt_for_column(field, columns, optional=is_optional)
-        if selection:
-            mapping[field] = selection
-        elif is_optional:
-            mapping[field] = ""
-        else:
-            raise ValueError(f"A column for '{field}' is required.")
-
-    mappings_store[signature] = mapping
-    save_mappings(mappings_store)
-    return mapping
 
 
 def _read_statement(path: str) -> pd.DataFrame:
@@ -230,20 +165,20 @@ def normalize_generic_csv(
     df: pd.DataFrame,
     csv_path: str,
     mappings_store: Dict[str, Dict[str, str]],
-    require_mapping_setup: bool = False,
 ) -> pd.DataFrame:
-    """Fallback normalization path for non-PayPal statements."""
+    """Normalize a non-PayPal statement, or ask which column is which."""
 
     columns = list(df.columns)
     if not columns:
         return pd.DataFrame(columns=LOGICAL_COLUMNS)
 
     setup = get_mapping_setup(columns, mappings_store)
-    if require_mapping_setup and setup["missing_fields"]:
-        setup = {**setup, "filename": Path(csv_path).name}
-        raise MappingRequiredError([setup])
+    if setup["missing_fields"]:
+        raise MappingRequiredError([{**setup, "filename": Path(csv_path).name}])
 
-    mapping = infer_mapping(columns, mappings_store, require_optional_setup=require_mapping_setup)
+    mapping = setup["mapping"]
+    mappings_store[setup["signature"]] = mapping
+    save_mappings(mappings_store)
     rename_map = {raw: logical for logical, raw in mapping.items() if raw}
     normalized_df = df.rename(columns=rename_map)
 
@@ -260,7 +195,6 @@ def normalize_generic_csv(
 def load_and_normalize(
     csv_paths: List[str],
     mapping_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    require_mapping_setup: bool = False,
 ) -> pd.DataFrame:
     """Load one or more CSV/Excel files and return the normalized concatenation."""
 
@@ -286,12 +220,7 @@ def load_and_normalize(
             normalized_df = normalize_paypal_csv(df, source_file=filename)
         else:
             try:
-                normalized_df = normalize_generic_csv(
-                    df,
-                    filename,
-                    mappings_store,
-                    require_mapping_setup=require_mapping_setup,
-                )
+                normalized_df = normalize_generic_csv(df, filename, mappings_store)
             except MappingRequiredError as exc:
                 setup_requests.extend(exc.setups)
                 continue
@@ -308,6 +237,8 @@ def load_and_normalize(
         return pd.DataFrame(columns=LOGICAL_COLUMNS)
 
     return pd.concat(dataframes, ignore_index=True)
+
+
 class _HTMLTableParser(HTMLParser):
     """Minimal HTML table parser for banks exporting HTML-as-XLS."""
 

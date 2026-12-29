@@ -1,7 +1,4 @@
-"""Reporting helpers for the bank-cleaner data engine.
-
-Generates lightweight HTML summaries so stakeholders can inspect progress on
-the MVP metrics before more sophisticated dashboards or APIs exist."""
+"""HTML report of an import: readable merchants, a sample of rows, totals by category."""
 
 from __future__ import annotations
 
@@ -19,7 +16,7 @@ REPORT_TEMPLATE = Template(
 <html lang=\"en\">
 <head>
   <meta charset=\"utf-8\" />
-  <title>Bank Cleaner Report</title>
+  <title>Personal Finance report</title>
   <style>
     body { font-family: 'Segoe UI', Arial, sans-serif; margin: 2rem; background: #fafafa; color: #222; }
     h1 { margin-bottom: 0.5rem; }
@@ -30,14 +27,13 @@ REPORT_TEMPLATE = Template(
     th, td { border: 1px solid #ddd; padding: 0.5rem 0.6rem; text-align: left; }
     th { background-color: #f0f0f0; }
     tr:nth-child(even) { background-color: #f9f9f9; }
-    .goal { font-size: 0.9rem; color: #666; }
   </style>
 </head>
 <body>
-  <h1>Bank Cleaner Report</h1>
+  <h1>Personal Finance report</h1>
   <div class=\"summary\">
     <p class=\"summary-item\"><strong>Total transactions:</strong> {{ total_transactions }}</p>
-    <p class=\"summary-item\"><strong>Readable merchants:</strong> {{ readable_percentage }}% <span class=\"goal\">(MVP goal ≥ 90%)</span></p>
+    <p class=\"summary-item\"><strong>Readable merchants:</strong> {{ readable_percentage }}%</p>
   </div>
 
   <h2>Merchant before/after sample</h2>

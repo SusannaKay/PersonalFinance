@@ -1,14 +1,8 @@
-"""Logical schema definitions for the bank-cleaner data engine.
-
-Defines the canonical transaction fields that ingestion, cleaning,
-categorization, and reporting modules will share."""
+"""Column names an imported statement can use for each field of a transaction."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
-from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 # Logical schema definition used across ingestion, cleaning, categorization,
 # and reporting. Optional fields may not exist in every raw dataset but remain
@@ -84,16 +78,3 @@ CANDIDATE_MAP: Dict[str, List[str]] = {
     "currency": CURRENCY_CANDIDATES,
     "account": ACCOUNT_CANDIDATES,
 }
-
-
-@dataclass
-class TransactionRecord:
-    """Represents a normalized transaction in the future pipeline."""
-
-    date: date
-    merchant_raw: str
-    amount: Decimal
-    currency: Optional[str] = None
-    account: Optional[str] = None
-    merchant_clean: Optional[str] = None
-    category: Optional[str] = None

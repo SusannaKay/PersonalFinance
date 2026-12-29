@@ -62,8 +62,6 @@ export type BudgetCutPlan = {
 export type BudgetCutTargetMode = "current" | "next";
 
 // Dashboard budget row (actual vs budget for one category, income or expense).
-// Consolidated here because App.tsx and BudgetPage.tsx previously each
-// declared an identical local copy (BudgetRow / BudgetPageRow).
 export type BudgetRow = {
   category_id: string;
   label: string;
@@ -74,17 +72,12 @@ export type BudgetRow = {
   type: "income" | "expense";
 };
 
-// Consolidated: previously duplicated as MonthlyCategorySummary (App.tsx) and
-// BudgetPageCategory (BudgetPage.tsx).
 export type MonthlyCategorySummary = {
   category_id: string;
   label: string;
   amount_sum: number;
 };
 
-// Consolidated: previously duplicated as CategoryMerchant (App.tsx),
-// BudgetPageMerchant (BudgetPage.tsx), and TransactionsPageMerchant
-// (TransactionsPage.tsx).
 export type CategoryMerchant = {
   merchant_clean: string;
   amount_sum: number;
@@ -300,12 +293,6 @@ export async function addSavingsObjectiveContribution(
   return res.json();
 }
 
-export type TagSuggestion = {
-  transaction_id: number;
-  suggested_tags: string[];
-  reason: string;
-};
-
 export type CategoryMonthlyPoint = {
   month: number;
   amount: number;
@@ -387,17 +374,6 @@ export type MonthlyTransactionsResponse = {
   total: number;
   transactions: DailyTransaction[];
 };
-
-export async function fetchTagSuggestions(
-  baseUrl: string,
-  txId: number
-): Promise<TagSuggestion> {
-  const res = await fetch(`${baseUrl}/transactions/${txId}/tag-suggestions`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch tag suggestions: ${res.status}`);
-  }
-  return res.json();
-}
 
 export async function fetchTransactionsByDate(
   baseUrl: string,

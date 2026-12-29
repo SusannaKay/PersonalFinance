@@ -1,4 +1,4 @@
-"""Merchant normalization helpers for the bank-cleaner data engine.
+"""Turns the raw description of a bank movement into a readable merchant name.
 
 The cleaning logic focuses on readable merchant names, stripping prefixes,
 noise, and random identifiers before mapping to canonical names. Keeping this
@@ -9,9 +9,6 @@ from __future__ import annotations
 import re
 from typing import Dict, Optional
 
-import pandas as pd
-
-from .ai_merchant_mapper import suggest_merchant_clean
 
 # Common prefixes and suffixes found in raw statements. Stored uppercase for a
 # quick case-insensitive comparison.
@@ -176,19 +173,7 @@ def clean_merchant(merchant_raw: str) -> str:
         if needle in working_lower:
             return canonical
 
-    final_value = _normalize_casing(working)
-    if is_readable(final_value):
-        return final_value
-
-    score = readability_score(final_value)
-    if score < 50:
-        ai_suggestion = suggest_merchant_clean(text)
-        if ai_suggestion:
-            cleaned = ai_suggestion.strip()
-            if cleaned:
-                return cleaned
-
-    return final_value
+    return _normalize_casing(working)
 
 
 def is_readable(merchant_clean: str) -> bool:
@@ -211,36 +196,3 @@ def is_readable(merchant_clean: str) -> bool:
         return False
 
     return True
-
-
-def readability_score(value: str) -> float:
-    """Return a coarse readability score between 0 and 100."""
-
-    if not value:
-        return 0.0
-
-    text = value.strip()
-    if not text:
-        return 0.0
-
-    length = len(text)
-    if not length:
-        return 0.0
-
-    letters = sum(1 for ch in text if ch.isalpha())
-    digits = sum(1 for ch in text if ch.isdigit())
-    punctuation = sum(1 for ch in text if ch in "-_/\'&")
-
-    letter_ratio = letters / length
-    digit_ratio = digits / length
-    punctuation_ratio = punctuation / length
-
-    score = letter_ratio * 100
-    if 4 <= length <= 30:
-        score += 10
-    elif length > 45:
-        score -= 15
-    score -= digit_ratio * 40
-    score -= punctuation_ratio * 20
-    score = max(0.0, min(100.0, score))
-    return score

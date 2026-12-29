@@ -1,7 +1,6 @@
 """I valori attesi sono calcolati a mano dai movimenti scritti nel test."""
 from datetime import date
 
-
 import db
 from src.spending_analysis import analyze_month
 
@@ -193,7 +192,7 @@ def test_first_month_and_empty_month(temp_db):
     assert run(2026, 9, date(2026, 9, 20))["has_data"] is False
 
 
-def test_endpoint_and_money_coach_removed(temp_db):
+def test_analysis_endpoint(temp_db):
     from fastapi.testclient import TestClient
 
     from src.api import app
@@ -201,4 +200,3 @@ def test_endpoint_and_money_coach_removed(temp_db):
     client = TestClient(app)
     assert client.get("/analysis/monthly?year=2026&month=8").json()["has_data"] is False
     assert client.get("/analysis/monthly?year=2026&month=13").status_code == 422
-    assert client.post("/money-coach/run", json={"year": 2026, "month": 8}).status_code in (404, 405)

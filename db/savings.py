@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from . import _ensure_moneycoach_feature_tables, get_connection
+from . import get_connection
 
 
 def upsert_savings_objective(
@@ -22,7 +22,6 @@ def upsert_savings_objective(
         raise ValueError("target_amount must be positive")
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         cur = conn.cursor()
         if objective_id is not None:
             cur.execute(
@@ -54,7 +53,6 @@ def upsert_savings_objective(
 def get_savings_objectives() -> list[Dict[str, Any]]:
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         rows = conn.execute(
             """
             SELECT id, name, target_amount, start_date, end_date, account_keyword
@@ -110,7 +108,6 @@ def add_objective_contribution(objective_id: int, amount: float) -> Dict[str, An
         raise ValueError("amount must be positive")
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         objective = conn.execute(
             "SELECT id FROM savings_objectives WHERE id = ?",
             (int(objective_id),),
@@ -133,7 +130,6 @@ def add_objective_contribution(objective_id: int, amount: float) -> Dict[str, An
 def delete_savings_objective(objective_id: int) -> bool:
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         cur = conn.cursor()
         cur.execute("DELETE FROM savings_objectives WHERE id = ?", (int(objective_id),))
         deleted = cur.rowcount > 0

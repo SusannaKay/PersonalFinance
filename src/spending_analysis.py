@@ -1,4 +1,4 @@
-"""Analisi locali delle spese: nessuna AI, nessuna chiamata di rete.
+"""Analisi locali delle spese: tutto si calcola qui, senza chiamate di rete.
 
 Ogni funzione parte dai movimenti salvati nel database e restituisce numeri che
 si possono rifare a mano. Le regole comuni:

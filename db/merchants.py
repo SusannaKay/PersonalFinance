@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Optional
 
 from . import (
     CATEGORIES,
@@ -109,7 +109,7 @@ def set_merchant_category_rule(
         cur = active_conn.cursor()
         _ensure_override_table(active_conn)
         _ensure_category_exists(cur, normalized_category)
-        timestamp = datetime.utcnow().isoformat()
+        timestamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
         cur.execute(
             """
             INSERT INTO merchant_category_overrides (merchant_clean, category_id, source, updated_at)

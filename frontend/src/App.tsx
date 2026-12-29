@@ -210,8 +210,6 @@ const App: React.FC = () => {
     setSummaryData,
     appSettings,
     settingsError,
-    zeroSpendTarget,
-    setZeroSpendTarget,
     dailyTransactions,
     dailyTransactionsLoading,
     dailyTransactionsError,
@@ -436,16 +434,14 @@ const App: React.FC = () => {
 
   const handleSummaryLoad = useCallback(async () => {
     setSummaryError(null);
-    setZeroSpendTarget(null);
     resetCategorySelection();
     try {
       await refreshSummaryData();
     } catch (err) {
       setSummaryError((err as Error).message);
       setSummaryData(null);
-      setZeroSpendTarget(null);
-    }
-  }, [refreshSummaryData, resetCategorySelection, setSummaryData, setSummaryError, setZeroSpendTarget]);
+      }
+  }, [refreshSummaryData, resetCategorySelection, setSummaryData, setSummaryError]);
   useEffect(() => {
     if (availableYears.length && !availableYears.includes(summaryYear)) {
       setSummaryYear(availableYears[0]);
@@ -513,8 +509,6 @@ const App: React.FC = () => {
   const burnRate = totalIncome === 0 ? 0 : totalExpenses / totalIncome;
   const zeroSpendDays = summaryData?.zero_spend_days ?? 0;
   const estimatedSaved = summaryData?.estimated_zero_spend_saving ?? 0;
-  const reachedTarget =
-    zeroSpendTarget != null && zeroSpendDays >= zeroSpendTarget;
 
   const highlightCards = [
     {
@@ -524,15 +518,11 @@ const App: React.FC = () => {
     },
     {
       label: "Zero-spent days",
-      value:
-        zeroSpendTarget != null
-          ? `${zeroSpendDays} / ${zeroSpendTarget}`
-          : `${zeroSpendDays}`,
+      value: `${zeroSpendDays}`,
       helper:
         zeroSpendDays > 0 && estimatedSaved > 0
           ? `Risparmio stimato: ${formatCurrency(estimatedSaved)}`
           : "Carica il mese per vedere i giorni senza spesa",
-      status: reachedTarget ? "success" : "default",
     },
   ];
 
@@ -857,7 +847,7 @@ const App: React.FC = () => {
                       <span>Fissi del mese</span>
                       <strong>{formatCurrency(fixedExpected)}</strong>
                     </div>
-                    <div className="moneycoach-meter" aria-hidden>
+                    <div className="progress-meter" aria-hidden>
                       <span style={{ width: `${Math.min(fixedExpected > 0 ? fixedPaid / fixedExpected : 0, 1) * 100}%` }} />
                     </div>
                     <p>{formatCurrency(fixedPaid)} già pagati · {formatCurrency(unpaidFixed)} ancora attesi.</p>
@@ -890,7 +880,7 @@ const App: React.FC = () => {
                     {primaryObjective ? (
                       <>
                         <p>{primaryObjective.name}</p>
-                        <div className="moneycoach-meter" aria-hidden>
+                        <div className="progress-meter" aria-hidden>
                           <span style={{ width: `${objectiveProgress * 100}%` }} />
                         </div>
                         <small>Mancano {formatCurrency(primaryObjective.remaining_amount)}</small>
@@ -920,23 +910,14 @@ const App: React.FC = () => {
                       onSelectDate={handleCalendarDateSelect}
                     />
                   )}
-                  {highlightCards.map((card) => {
-                    const statusClass =
-                      card.status === "success" ? " highlight-card--success" : "";
-                    return (
-                      <article
-                        key={card.label}
-                        className={`card highlight-card${statusClass}`}
-                      >
-                        <p className="highlight-card__label">{card.label}</p>
-                        <p className="highlight-card__value">{card.value}</p>
-                        <p className="highlight-card__helper">{card.helper}</p>
-                      </article>
-                    );
-                  })}
+                  {highlightCards.map((card) => (
+                    <article key={card.label} className="card highlight-card">
+                      <p className="highlight-card__label">{card.label}</p>
+                      <p className="highlight-card__value">{card.value}</p>
+                      <p className="highlight-card__helper">{card.helper}</p>
+                    </article>
+                  ))}
                 </section>
-
-
 
                 {planningPanelsError && (
                   <p className="form-error">Pannelli non caricati: {planningPanelsError}</p>

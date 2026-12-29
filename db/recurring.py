@@ -7,7 +7,6 @@ from . import (
     CATEGORIES,
     _clean_text,
     _ensure_category_exists,
-    _ensure_moneycoach_feature_tables,
     _normalize_category,
     get_category_label,
     get_connection,
@@ -69,7 +68,6 @@ def upsert_recurring_rule(
     interval_value = max(int(interval_months or 1), 1)
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         if normalized_category:
             _ensure_category_exists(conn.cursor(), normalized_category)
         conn.execute(
@@ -102,20 +100,6 @@ def upsert_recurring_rule(
         conn.close()
 
 
-def delete_recurring_rule(merchant_clean: str) -> bool:
-    normalized_merchant = _clean_text(merchant_clean)
-    conn = get_connection()
-    try:
-        _ensure_moneycoach_feature_tables(conn)
-        cur = conn.cursor()
-        cur.execute("DELETE FROM recurring_rules WHERE merchant_clean = ?", (normalized_merchant,))
-        deleted = cur.rowcount > 0
-        conn.commit()
-        return deleted
-    finally:
-        conn.close()
-
-
 def get_fixed_variable_breakdown(year: int, month: int) -> Dict[str, float]:
     if month < 1 or month > 12:
         raise ValueError("month must be between 1 and 12")
@@ -123,7 +107,6 @@ def get_fixed_variable_breakdown(year: int, month: int) -> Dict[str, float]:
     end_key = f"{year + 1:04d}-01-01" if month == 12 else f"{year:04d}-{month + 1:02d}-01"
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         fixed_paid_row = conn.execute(
             """
             SELECT COALESCE(SUM(ABS(t.amount)), 0) AS total
@@ -180,7 +163,6 @@ def get_recurring_expense_candidates(year: int, month: int, lookback_months: int
 
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         rule_rows = conn.execute(
             "SELECT merchant_clean, status, expected_amount, expected_day, category_id, interval_months FROM recurring_rules"
         ).fetchall()

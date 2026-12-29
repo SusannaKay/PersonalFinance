@@ -386,7 +386,7 @@ export const FinancialPlanningPage: React.FC<FinancialPlanningPageProps> = ({
                 <span>{getTypeLabel(category.type)} · {budget ? getBudgetStatusLabel(budget.status) : "nessun limite"}</span>
               </div>
               <div className="planning-budget-meter">
-                <div className="moneycoach-meter">
+                <div className="progress-meter">
                   <span style={{ width: `${budget ? Math.min(budget.completion * 100, 100) : 0}%` }} />
                 </div>
                 <small>{budget ? `${formatCurrency(budget.actual)} / ${formatCurrency(budget.budget)}` : "—"}</small>
@@ -655,7 +655,7 @@ export const FinancialPlanningPage: React.FC<FinancialPlanningPageProps> = ({
                 <div>
                   <strong>{objective.name}</strong>
                   <span>{formatCurrency(objective.progress_amount)} / {formatCurrency(objective.target_amount)} · mancano {formatCurrency(objective.remaining_amount)}</span>
-                  <div className="moneycoach-meter"><span style={{ width: `${Math.min(objective.completion * 100, 100)}%` }} /></div>
+                  <div className="progress-meter"><span style={{ width: `${Math.min(objective.completion * 100, 100)}%` }} /></div>
                   {objective.end_date && <small>Scadenza stimata: {objective.end_date}</small>}
                 </div>
                 <div className="objective-contribution-row">
@@ -693,7 +693,7 @@ export const FinancialPlanningPage: React.FC<FinancialPlanningPageProps> = ({
       )}
 
       {activeTab === "cuts" && (
-        <article className="card settings-card budget-cut-card planning-card planning-card--coach planning-tab-panel">
+        <article className="card settings-card budget-cut-card planning-card planning-card--cuts planning-tab-panel">
           <header className="settings-header planning-section-header">
             <div>
               <p className="section-label">Piano di spesa</p>

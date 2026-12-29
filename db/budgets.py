@@ -6,7 +6,6 @@ from typing import Any, Dict
 from . import (
     CATEGORIES,
     _ensure_category_exists,
-    _ensure_moneycoach_feature_tables,
     _normalize_category,
     get_category_label,
     get_connection,
@@ -25,7 +24,6 @@ def upsert_category_budget(year: int, month: int, category_id: str, amount: floa
 
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         cur = conn.cursor()
         _ensure_category_exists(cur, normalized_category)
         cur.execute(
@@ -53,7 +51,6 @@ def upsert_category_budget(year: int, month: int, category_id: str, amount: floa
 def delete_category_budget(year: int, month: int, category_id: str) -> bool:
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         cur = conn.cursor()
         cur.execute(
             "DELETE FROM category_budgets WHERE year = ? AND month = ? AND category_id = ?",
@@ -76,7 +73,6 @@ def get_monthly_budgets_with_actuals(year: int, month: int) -> list[Dict[str, An
         end_key = f"{year:04d}-{month + 1:02d}-01"
     conn = get_connection()
     try:
-        _ensure_moneycoach_feature_tables(conn)
         rows = conn.execute(
             """
             WITH actuals AS (

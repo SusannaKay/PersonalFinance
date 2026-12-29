@@ -1,7 +1,7 @@
 """Transaction persistence, import deduplication, and bulk category updates."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Sequence, Tuple
 
 import pandas as pd
@@ -21,40 +21,6 @@ from . import (
     logger,
 )
 from .merchants import set_merchant_category_rule
-
-
-def get_transaction_by_id(conn, tx_id: int) -> Dict[str, Any] | None:
-    """
-    Load a single transaction row by id and return it as a dict with at least:
-      - id
-      - date
-      - merchant_clean
-      - merchant_raw
-      - amount
-      - category_id
-    Return None if not found.
-    """
-
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT id, date, merchant_clean, merchant_raw, amount, category_id
-        FROM transactions
-        WHERE id = ?
-        """,
-        (tx_id,),
-    )
-    row = cur.fetchone()
-    if not row:
-        return None
-    return {
-        "id": int(row["id"]),
-        "date": row["date"],
-        "merchant_clean": row["merchant_clean"],
-        "merchant_raw": row["merchant_raw"],
-        "amount": row["amount"],
-        "category_id": row["category_id"],
-    }
 
 
 def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
@@ -78,7 +44,7 @@ def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
     conn = get_connection()
     inserted = 0
     skipped = 0
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
     excluded_count = 0
 

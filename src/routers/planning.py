@@ -1,4 +1,4 @@
-"""Category budgets, budget-cut suggestions, recurring rules, savings objectives, and the zero-spend behavior goal."""
+"""Category budgets, budget-cut suggestions, recurring rules and savings objectives."""
 from __future__ import annotations
 
 from typing import Any, Dict, List
@@ -9,10 +9,7 @@ from db import (
     add_objective_contribution,
     apply_budget_cut_suggestions,
     delete_category_budget,
-    delete_recurring_rule,
     delete_savings_objective,
-    get_behavior_goal,
-    get_connection,
     get_fixed_variable_breakdown,
     get_monthly_budgets_with_actuals,
     get_recurring_expense_candidates,
@@ -22,7 +19,6 @@ from db import (
     upsert_recurring_rule,
     upsert_savings_objective,
 )
-from ..api_shared import _month_range
 from ..schemas import (
     BudgetCutPlanRequest,
     CategoryBudgetMutation,
@@ -33,7 +29,6 @@ from ..schemas import (
     RecurringRuleMutation,
     SavingsObjectiveMutation,
     SavingsObjectiveResponse,
-    ZeroSpendGoal,
 )
 
 router = APIRouter()
@@ -135,11 +130,6 @@ def put_recurring_rule(payload: RecurringRuleMutation) -> RecurringRuleMutation:
     return RecurringRuleMutation(**row)
 
 
-@router.delete("/recurring/rules/{merchant_clean}")
-def remove_recurring_rule(merchant_clean: str) -> dict[str, bool]:
-    return {"deleted": delete_recurring_rule(merchant_clean)}
-
-
 @router.get("/objectives", response_model=List[SavingsObjectiveResponse])
 def list_savings_objectives() -> List[SavingsObjectiveResponse]:
     return [SavingsObjectiveResponse(**row) for row in get_savings_objectives()]
@@ -180,24 +170,3 @@ def create_objective_contribution(
 @router.delete("/objectives/{objective_id}")
 def remove_savings_objective(objective_id: int) -> dict[str, bool]:
     return {"deleted": delete_savings_objective(objective_id)}
-
-
-@router.get("/behavior/goals/zero-spend", response_model=ZeroSpendGoal)
-def get_zero_spend_goal(year: int, month: int) -> ZeroSpendGoal:
-    if month < 1 or month > 12:
-        raise HTTPException(status_code=400, detail="month must be between 1 and 12")
-    try:
-        _month_range(year, month)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    conn = get_connection()
-    try:
-        target = get_behavior_goal(conn, year, month, "zero_spend_days")
-        return ZeroSpendGoal(
-            year=year,
-            month=month,
-            zero_spend_days_target=target,
-        )
-    finally:
-        conn.close()

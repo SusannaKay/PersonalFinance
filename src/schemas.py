@@ -1,8 +1,8 @@
-"""Pydantic request/response models for the FastAPI app, grouped by domain in source order (settings, cleaning, summary, behavior/AI, budgets, recurring, savings, tags, transactions, merchants)."""
+"""Pydantic request and response models of the API."""
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel
 
@@ -46,73 +46,6 @@ class MonthlyCategorySummary(BaseModel):
     category_id: str
     label: str
     amount_sum: float
-
-
-class TagSummary(BaseModel):
-    tag: str
-    amount_sum: float
-
-
-class BehaviorInsights(BaseModel):
-    year: int
-    month: int
-    features: Dict[str, Any]
-    insights: Dict[str, Any]
-
-
-class BehaviorInsightsExtended(BaseModel):
-    year: int
-    month: int
-    features: Dict[str, Any]
-    trend: Dict[str, Any]
-    insights: Dict[str, Any]
-
-
-class ZeroSpendGoal(BaseModel):
-    year: int
-    month: int
-    zero_spend_days_target: Optional[int] = None
-
-
-class MonthlyInsightBlock(BaseModel):
-    summary_short: str
-    patterns: List[str]
-    micro_actions: List[str]
-    zero_spend_days_target_next_month: Optional[int] = None
-
-
-class MonthlyRecapBlock(BaseModel):
-    title: str
-    summary: str
-    wins: List[str]
-    watchouts: List[str]
-    focus_next_month: List[str]
-    recap_markdown: str
-
-
-class MonthlyChecklistBlock(BaseModel):
-    micro_actions_done: List[bool]
-    focus_done: List[bool]
-
-
-class MonthlyAIOverviewResponse(BaseModel):
-    year: int
-    month: int
-    insight: MonthlyInsightBlock
-    recap: MonthlyRecapBlock
-    checklist: MonthlyChecklistBlock
-
-
-class MonthlyChecklistUpdate(BaseModel):
-    micro_actions_done: List[bool]
-    focus_done: List[bool]
-
-
-class MonthlyRecapResponse(BaseModel):
-    year: int
-    month: int
-    recap_input: Dict[str, Any]
-    recap: Dict[str, Any]
 
 
 class CategoryBudgetRow(BaseModel):
@@ -197,11 +130,6 @@ class ObjectiveContributionMutation(BaseModel):
     amount: float
 
 
-class TagInfo(BaseModel):
-    name: str
-    usage_count: int
-
-
 class TopMerchant(BaseModel):
     merchant_clean: str
     total_spent: float
@@ -232,7 +160,6 @@ class MonthlySummary(BaseModel):
     total_expenses: float
     net: float
     by_category: List[MonthlyCategorySummary]
-    by_tag: List[TagSummary]
     top_merchants: List[TopMerchant]
     spending_days: Optional[int] = None
     zero_spend_days: Optional[int] = None
@@ -330,18 +257,3 @@ class MerchantReassignResponse(BaseModel):
     category_id: str
     category_label: str
     updated_transactions: int
-
-
-class TagMutationRequest(BaseModel):
-    tag: str
-
-
-class TransactionTagsResponse(BaseModel):
-    transaction_id: int
-    tags: List[str]
-
-
-class TagSuggestion(BaseModel):
-    transaction_id: int
-    suggested_tags: List[str]
-    reason: str

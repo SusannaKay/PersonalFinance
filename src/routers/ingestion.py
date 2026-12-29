@@ -31,7 +31,7 @@ async def clean_statements(
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="bank_cleaner_api_"))
+    temp_dir = Path(tempfile.mkdtemp(prefix="personal_finance_"))
     csv_paths: List[str] = []
     try:
         for upload in files:
@@ -61,11 +61,7 @@ async def clean_statements(
             }
 
         try:
-            df = load_and_normalize(
-                csv_paths,
-                mapping_overrides=mapping_overrides,
-                require_mapping_setup=True,
-            )
+            df = load_and_normalize(csv_paths, mapping_overrides=mapping_overrides)
         except MappingRequiredError as exc:
             raise HTTPException(
                 status_code=409,

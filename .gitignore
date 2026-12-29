@@ -63,8 +63,12 @@ pnpm-debug.log*
 *.swp
 *.swo
 
-# Cartelle escluse da iCloud: la cartella vera ha il suffisso .nosync,
-# il nome originale è un link simbolico (che git vede come file).
+# Your own merchants and column mappings stay on your computer
+config/*.json
+!config/*.example.json
+
+# Folders kept out of iCloud: the real folder ends in .nosync and the original
+# name is a symbolic link, which git sees as a file
 *.nosync
 .venv
 frontend/node_modules

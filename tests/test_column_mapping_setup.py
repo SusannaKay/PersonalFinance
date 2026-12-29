@@ -30,7 +30,7 @@ def test_load_and_normalize_can_request_dashboard_setup_for_missing_optional_acc
     )
 
     try:
-        load_and_normalize([str(csv_path)], require_mapping_setup=True)
+        load_and_normalize([str(csv_path)])
     except MappingRequiredError as exc:
         assert exc.setups[0]["filename"] == "statement.csv"
         assert exc.setups[0]["missing_fields"] == ["account"]
@@ -51,7 +51,6 @@ def test_load_and_normalize_accepts_dashboard_mapping_override_with_skipped_acco
     df = load_and_normalize(
         [str(csv_path)],
         mapping_overrides={signature: {"account": ""}},
-        require_mapping_setup=True,
     )
 
     assert len(df) == 1

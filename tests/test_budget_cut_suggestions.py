@@ -1,4 +1,3 @@
-
 import sqlite3
 
 import db
@@ -62,7 +61,6 @@ def test_apply_budget_cut_suggestions_writes_next_month_budgets(tmp_path, monkey
     db_path = tmp_path / "bank.db"
     monkeypatch.setattr(db, "DB_PATH", db_path)
     db.init_db()
-    db.create_category("Ristoranti & Delivery")
     conn = sqlite3.connect(db_path)
     conn.executemany(
         """
@@ -98,7 +96,6 @@ def test_budget_cut_suggestions_use_source_month_spending_not_target_budgets(tmp
     db_path = tmp_path / "bank.db"
     monkeypatch.setattr(db, "DB_PATH", db_path)
     db.init_db()
-    db.create_category("Ristoranti & Delivery")
     conn = sqlite3.connect(db_path)
     conn.executemany(
         """

@@ -10,8 +10,6 @@ import sqlite3
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-logger = logging.getLogger(__name__)
-
 from db import (
     CATEGORIES,
     CATEGORY_ALIAS_TO_ID,
@@ -22,6 +20,8 @@ from db import (
 )
 
 from .amount_utils import normalize_amount_value
+
+logger = logging.getLogger(__name__)
 
 HINTS_PATH = Path("config/merchant_category_hints.json")
 

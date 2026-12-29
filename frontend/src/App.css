@@ -64,12 +64,6 @@ html {
   flex-direction: column;
 }
 
-.dashboard-column {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
 @media (max-width: 960px) {
 
   .dashboard-header.compact {
@@ -206,10 +200,6 @@ th {
 
 .highlight-card {
   flex: 1;
-}
-
-.highlight-card--success {
-  border: 1px solid #86efac;
 }
 
 .highlight-card__label {
@@ -389,74 +379,6 @@ th {
   font-weight: 600;
 }
 
-.behavior-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 1rem;
-}
-
-.behavior-metric {
-  border-radius: var(--radius-card);
-  padding: 1rem;
-}
-
-.insight-feed {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.insight-feed-item {
-  display: flex;
-  gap: 0.75rem;
-  align-items: flex-start;
-  padding: 1rem;
-  border-radius: var(--radius-xl);
-  border: 1px solid #e2e8f0;
-}
-
-.insight-icon {
-  font-size: var(--text-lg);
-  line-height: 1;
-}
-
-.insight-feed-title {
-  margin: 0;
-  font-weight: 600;
-}
-
-.insight-feed-text {
-  margin: 0.35rem 0 0;
-  color: #475569;
-  line-height: 1.4;
-}
-
-.insight-suggestions {
-  margin: 0.35rem 0 0;
-  padding-left: 1.2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.insight-suggestions li {
-  list-style: none;
-  position: relative;
-  padding-left: 1.2rem;
-}
-
-.insight-suggestions li::before {
-  content: "✅";
-  position: absolute;
-  left: 0;
-}
-
-.insight-recap-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
-}
-
 .insight-recap-card {
   border-radius: var(--radius-xl);
   border: 1px solid #e2e8f0;
@@ -480,67 +402,6 @@ th {
 
 .insight-recap-card li {
   line-height: 1.4;
-}
-
-.insight-recap-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.insight-dashboard-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 1.5rem;
-  flex-wrap: wrap;
-}
-
-.insight-subtitle {
-  margin: 0.5rem 0 0;
-}
-
-.insight-panel-title {
-  margin: 0.35rem 0 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-
-.insight-loading-hint {
-  margin: 0.5rem 0 0;
-  font-size: var(--text-sm);
-}
-
-.insight-controls {
-  display: flex;
-  gap: 1rem;
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-
-.insight-controls label {
-  display: flex;
-  flex-direction: column;
-  font-weight: 600;
-}
-
-.insight-controls input,
-.insight-controls select {
-  margin-top: 0.35rem;
-  border-radius: var(--radius-md);
-  border: 1px solid #d0d7ee;
-  padding: 0.5rem 0.75rem;
-}
-
-.insight-controls button {
-  border-radius: var(--radius-lg);
-  font-weight: 600;
-  padding: 0.65rem 1.5rem;
-  cursor: pointer;
-}
-
-.insight-controls button:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
 }
 
 .settings-card {
@@ -650,13 +511,13 @@ th {
   cursor: not-allowed;
 }
 
-.moneycoach-meter {
+.progress-meter {
   width: 100%;
   overflow: hidden;
   border-radius: var(--radius-pill);
 }
 
-.moneycoach-meter span {
+.progress-meter span {
   display: block;
   height: 100%;
   border-radius: inherit;
@@ -705,7 +566,7 @@ th {
   font-size: var(--text-sm);
 }
 
-.objective-row .moneycoach-meter {
+.objective-row .progress-meter {
   max-width: 360px;
 }
 
@@ -1237,7 +1098,7 @@ th {
   }
 }
 
-/* MoneyCoach-inspired visual refresh */
+/* App shell and navigation */
 
 .app-shell {
   min-height: 100vh;
@@ -1402,7 +1263,7 @@ th {
   font-weight: 650;
 }
 
-.planning-card--coach {
+.planning-card--cuts {
   background: linear-gradient(135deg, rgba(246, 140, 61, 0.12), rgba(245, 186, 26, 0.10), rgba(255,255,255,0.88));
 }
 
@@ -1611,7 +1472,7 @@ th {
   }
 }
 
-/* Usability pass: calmer sizing, alignment and density */
+/* Sizing, alignment and density */
 :root {
   --layout-sidebar: 236px;
   --layout-gap: 1rem;
@@ -1845,8 +1706,7 @@ th {
 
 .page-section,
 .settings-layout,
-.planning-layout,
-.insight-dashboard {
+.planning-layout {
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
@@ -2059,7 +1919,7 @@ th {
   }
 }
 
-/* Calendar arrows alignment fix */
+/* Calendar header: arrows aligned to the first and last column */
 .dashboard-top-grid .month-net-calendar__header {
   display: grid;
   grid-template-columns: repeat(7, minmax(28px, 1fr));
@@ -2142,7 +2002,7 @@ th {
   margin-top: 0.25rem;
 }
 
-/* Objective add button placement refinement */
+/* Objective add button: placement */
 .narrative-card--goal {
   padding-bottom: 2.75rem;
 }
@@ -2161,7 +2021,7 @@ th {
   font-size: var(--text-lg);
 }
 
-/* Objective add button clickable/color fix */
+/* Objective add button: always clickable, above the card decoration */
 .narrative-card--goal::after {
   pointer-events: none;
   z-index: 0;
@@ -2326,8 +2186,8 @@ th {
   .transactions-toolbar { grid-template-columns: 1fr; }
 }
 
-/* MoneyCoach-inspired Budget page */
-.budget-workspace--moneycoach {
+/* Budget page */
+.budget-workspace--split {
   --budget-dark: #1f2022;
   --budget-panel: #303033;
   --budget-muted: #a6a6aa;
@@ -2711,9 +2571,7 @@ th {
 }
 
 /* ------------------------------------------------------------------ *
- * Homelab palette pass
- * Mantiene layout e componenti esistenti, ma porta tutta l'app sul tema
- * scuro compatto del mock di riferimento.
+ * Dark theme: colours and surfaces of every page
  * ------------------------------------------------------------------ */
 body {
   margin: 0;
@@ -2752,9 +2610,6 @@ body {
 .summary-empty,
 .toggle,
 .metric-label,
-.insight-subtitle,
-.insight-panel-title,
-.insight-loading-hint,
 .settings-helper,
 .payday-settings-helper {
   color: var(--hl-txt-2);
@@ -2763,8 +2618,6 @@ body {
 .card,
 .quick-action-block,
 .bulk-category-panel,
-.behavior-metric,
-.insight-feed-item,
 .insight-recap-card,
 .settings-card,
 .budget-mc-detail-card,
@@ -2781,8 +2634,7 @@ body {
 }
 
 .card:hover,
-.quick-action-block:hover,
-.insight-feed-item:hover {
+.quick-action-block:hover {
   border-color: var(--hl-line-2);
 }
 
@@ -2796,12 +2648,10 @@ body {
 }
 
 .bulk-summary,
-.insight-feed-title,
 .settings-table th,
 .settings-table td,
 .settings-table input,
 .settings-form label,
-.insight-controls label,
 .metric-value,
 th,
 td {
@@ -2820,8 +2670,6 @@ select,
 textarea,
 .dashboard-header__controls input,
 .dashboard-header__controls select,
-.insight-controls input,
-.insight-controls select,
 .settings-form input,
 .settings-form select,
 .settings-table input,
@@ -2845,8 +2693,7 @@ button,
 .secondary-button,
 .link-button,
 .upload-form button,
-.merchant-actions button,
-.insight-controls button {
+.merchant-actions button {
   background: var(--hl-bg-3);
   color: var(--hl-txt);
   border: 1px solid var(--hl-line);
@@ -2855,7 +2702,6 @@ button,
 .primary-button,
 .upload-form button,
 .merchant-actions button,
-.insight-controls button,
 .link-button {
   background: linear-gradient(180deg, rgb(var(--hl-accent-rgb) / 0.18), rgb(var(--hl-accent-rgb) / 0.08));
   border-color: rgb(var(--hl-accent-rgb) / 0.35);
@@ -2885,8 +2731,7 @@ button:hover,
   border: 1px solid var(--hl-line);
 }
 
-.pill.success,
-.highlight-card--success {
+.pill.success {
   background: rgb(var(--hl-accent-rgb) / 0.12);
   color: var(--hl-ok);
   border-color: rgb(var(--hl-accent-rgb) / 0.34);
@@ -2980,8 +2825,7 @@ button:hover,
   color: var(--hl-txt-2);
 }
 
-/* Dashboard clean-up: closer to di riferimento.
-   Remove the MoneyCoach white blobs/pills and keep compact dark panels. */
+/* Dashboard: compact dark panels */
 .narrative-dashboard {
   gap: 0.85rem;
 }
@@ -3020,8 +2864,7 @@ button:hover,
   border-color: rgb(var(--hl-warn-rgb) / 0.24);
 }
 
-.narrative-card--goal,
-.highlight-card--success {
+.narrative-card--goal {
   border-color: rgb(var(--hl-accent-rgb) / 0.26);
 }
 
@@ -3065,14 +2908,14 @@ button:hover,
   padding: 0.62rem 0.7rem;
 }
 
-.moneycoach-meter {
+.progress-meter {
   height: 6px;
   background: var(--hl-bg-3);
   border: 1px solid var(--hl-line);
   box-shadow: none;
 }
 
-.moneycoach-meter span {
+.progress-meter span {
   background: linear-gradient(90deg, var(--hl-accent-2), var(--hl-accent));
 }
 
@@ -3229,7 +3072,7 @@ button:hover,
   color: var(--hl-bg);
 }
 
-/* Planning + Transactions clean-up: same Homelab treatment as Dashboard. */
+/* Planning and Transactions: same panels as the dashboard */
 .planning-command-center,
 .transactions-workspace {
   color: var(--hl-txt);

@@ -7,21 +7,15 @@ from typing import List
 from fastapi import APIRouter, HTTPException, Query
 
 from db import (
-    add_tag_to_transaction,
     delete_transaction,
     get_category_label,
     get_connection,
-    get_transaction_by_id,
-    remove_tag_from_transaction,
     set_merchant_category_override,
     update_transactions_category,
 )
-from ..ai_tag_suggester import suggest_tags_for_transaction
 from ..api_shared import (
-    _get_transaction_tags,
     _month_range,
     _normalize_category_id,
-    _normalize_tag,
     _parse_date,
 )
 from ..schemas import (
@@ -32,9 +26,6 @@ from ..schemas import (
     MerchantReassignRequest,
     MerchantReassignResponse,
     MonthlyTransactionsResponse,
-    TagMutationRequest,
-    TagSuggestion,
-    TransactionTagsResponse,
 )
 
 router = APIRouter()
@@ -196,64 +187,6 @@ def get_transactions_by_date(date_value: date = Query(..., alias="date")) -> Dai
         net=total_income + total_expenses,
         transactions=transactions,
     )
-
-
-
-@router.get("/transactions/{tx_id}/tag-suggestions", response_model=TagSuggestion)
-def get_tag_suggestions_for_transaction(tx_id: int) -> TagSuggestion:
-    conn = get_connection()
-    try:
-        transaction = get_transaction_by_id(conn, tx_id)
-    finally:
-        conn.close()
-
-    if not transaction:
-        raise HTTPException(status_code=404, detail="Transaction not found")
-
-    transaction_payload = {
-        "id": transaction.get("id"),
-        "date": transaction.get("date"),
-        "merchant_clean": transaction.get("merchant_clean"),
-        "merchant_raw": transaction.get("merchant_raw"),
-        "amount": transaction.get("amount"),
-        "category_id": transaction.get("category_id"),
-    }
-
-    result = suggest_tags_for_transaction(transaction_payload)
-    suggested_tags = result.get("tags") if isinstance(result, dict) else []
-    if not isinstance(suggested_tags, list):
-        suggested_tags = []
-    reason = result.get("reason") if isinstance(result, dict) else ""
-    reason_text = str(reason).strip() if reason else "Motivazione non fornita"
-
-    return TagSuggestion(
-        transaction_id=tx_id,
-        suggested_tags=[str(tag) for tag in suggested_tags if isinstance(tag, str)],
-        reason=reason_text,
-    )
-
-
-@router.post(
-    "/transactions/{transaction_id}/tags",
-    response_model=TransactionTagsResponse,
-)
-def add_transaction_tag(transaction_id: int, request: TagMutationRequest) -> TransactionTagsResponse:
-    tag = _normalize_tag(request.tag)
-    try:
-        add_tag_to_transaction(transaction_id, tag)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return TransactionTagsResponse(transaction_id=transaction_id, tags=_get_transaction_tags(transaction_id))
-
-
-@router.delete(
-    "/transactions/{transaction_id}/tags",
-    response_model=TransactionTagsResponse,
-)
-def remove_transaction_tag(transaction_id: int, tag: str = Query(..., description="Tag da rimuovere")) -> TransactionTagsResponse:
-    normalized_tag = _normalize_tag(tag)
-    remove_tag_from_transaction(transaction_id, normalized_tag)
-    return TransactionTagsResponse(transaction_id=transaction_id, tags=_get_transaction_tags(transaction_id))
 
 
 @router.post("/transactions/bulk-category", response_model=BulkCategoryUpdateResponse)

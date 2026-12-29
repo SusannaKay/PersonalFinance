@@ -1,7 +1,7 @@
 """Monthly summary, available years, per-category merchant/transaction breakdowns, and category trend endpoints."""
 from __future__ import annotations
 
-from typing import Any, List
+from typing import List
 
 from fastapi import APIRouter, HTTPException
 
@@ -19,7 +19,6 @@ from ..schemas import (
     DailyNet,
     MonthlyCategorySummary,
     MonthlySummary,
-    TagSummary,
     TopMerchant,
     TransactionSummary,
 )
@@ -53,7 +52,6 @@ def get_monthly_summary(year: int, month: int) -> MonthlySummary:
             MonthlyCategorySummary(**item)
             for item in summary_data.get("by_category", [])
         ],
-        by_tag=[TagSummary(**item) for item in summary_data.get("by_tag", [])],
         top_merchants=[
             TopMerchant(**item)
             for item in summary_data.get("top_merchants", [])

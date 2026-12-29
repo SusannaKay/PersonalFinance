@@ -1,7 +1,5 @@
 /* ------------------------------------------------------------------ *
- *  PersonalFinance — palette base derivata dal tema "Homelab"
- *  Questo file resta minimale: variabili CSS e reset globale.
- *  La gran parte dello styling vive in App.css (invariato).
+ *  Palette, misure e reset globale. Lo stile delle pagine è in App.css.
  *  Per personalizzare i colori da un solo punto, edita :root.
  * ------------------------------------------------------------------ */
 
@@ -115,8 +113,7 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
-/* Forza dark scheme anche sui sistemi in light-mode,
-   per coerenza con la palette Homelab. */
+/* L'app ha solo il tema scuro, anche sui sistemi in modalità chiara. */
 @media (prefers-color-scheme: light) {
   :root {
     color: var(--hl-txt);

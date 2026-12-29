@@ -1,4 +1,4 @@
-"""Health check, app settings, category CRUD, and tag listing endpoints."""
+"""Health check, app settings and category CRUD endpoints."""
 from __future__ import annotations
 
 from typing import List
@@ -10,7 +10,6 @@ from db import (
     delete_category as delete_category_entry,
     get_app_settings,
     get_categories,
-    get_connection,
     reload_categories_from_db,
     update_app_settings,
     update_category_label,
@@ -20,7 +19,6 @@ from ..schemas import (
     AppSettingsResponse,
     CategoryInfo,
     CategoryMutationRequest,
-    TagInfo,
 )
 
 router = APIRouter()
@@ -82,27 +80,3 @@ def delete_category_api(category_id: str) -> dict[str, object]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     reload_categories_from_db()
     return {"category_id": category_id, "deleted": True}
-
-
-@router.get("/tags", response_model=List[TagInfo])
-def list_tags() -> List[TagInfo]:
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT tg.name, COUNT(tt.transaction_id) as usage_count
-            FROM tags AS tg
-            LEFT JOIN transaction_tags AS tt ON tt.tag_id = tg.id
-            WHERE tg.archived = 0
-            GROUP BY tg.id, tg.name
-            ORDER BY tg.name COLLATE NOCASE
-            """
-        )
-        return [
-            TagInfo(name=row[0], usage_count=int(row[1] or 0))
-            for row in cur.fetchall()
-        ]
-    finally:
-        conn.close()
-

@@ -63,7 +63,11 @@ def test_delete_transaction_cascades_to_transaction_tags(temp_db):
     conn.commit()
     conn.close()
 
-    db.add_tag_to_transaction(transaction_id, "da-verificare")
+    conn = db.get_connection()
+    tag_id = conn.execute("INSERT INTO tags (name) VALUES ('da-verificare')").lastrowid
+    conn.execute("INSERT INTO transaction_tags (transaction_id, tag_id) VALUES (?, ?)", (transaction_id, tag_id))
+    conn.commit()
+    conn.close()
 
     conn = db.get_connection()
     tag_count_before = conn.execute(

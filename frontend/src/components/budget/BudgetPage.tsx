@@ -290,7 +290,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
   };
 
   return (
-    <section className="page-section budget-workspace budget-workspace--moneycoach" id="section-budget">
+    <section className="page-section budget-workspace budget-workspace--split" id="section-budget">
       <div className="budget-mode-toggle" role="tablist" aria-label="Tipo budget">
         <button type="button" className={mode === "expense" ? "active" : ""} onClick={() => setMode("expense")}>Spese</button>
         <button type="button" className={mode === "income" ? "active" : ""} onClick={() => setMode("income")}>Entrate</button>

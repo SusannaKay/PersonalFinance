@@ -1,10 +1,8 @@
 fastapi
 jinja2
-openai
 openpyxl
 pandas
 pydantic
-python-dateutil
 python-dotenv
 python-multipart
 uvicorn[standard]

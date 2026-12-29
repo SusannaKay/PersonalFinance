@@ -53,7 +53,7 @@ def migrate_database(source: Path, target: Path) -> str:
 def migrate_config(source: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for item in sorted(source.glob("*.json")) if source.is_dir() else []:
-        if not (target / item.name).exists():
+        if not item.name.endswith(".example.json") and not (target / item.name).exists():
             shutil.copyfile(item, target / item.name)
 
 
