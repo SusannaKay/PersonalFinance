@@ -2,7 +2,7 @@
 
 A Mac app that reads your bank statements, sorts every transaction into categories and shows where the money goes. No account, no cloud: everything stays on your Mac.
 
-I wanted to know what I spend without typing every coffee into an app and without giving my bank login to anyone. Banks already let you download your transactions as a file, so this app starts from there.
+It started as a tool that helped me clean my bank statements during my expenses monthly check. It slowly became this monster ^^ .
 
 ![The dashboard: payday, the month at a glance, budgets and a calendar with the daily balance](docs/dashboard.png)
 
