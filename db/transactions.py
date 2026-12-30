@@ -23,6 +23,7 @@ from . import (
     own_transfer_keywords,
 )
 from .merchants import set_merchant_category_rule
+from .movements import kind_sql, register_movement_kind
 
 
 def save_transactions_from_df(df: pd.DataFrame) -> Tuple[int, int]:
@@ -276,12 +277,13 @@ def get_category_monthly_trend(
     end_key = f"{year + 1:04d}-01-01"
     monthly_totals = {month: 0.0 for month in range(1, 13)}
 
+    register_movement_kind(conn)
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT strftime('%m', date) AS month_key, SUM(amount) AS total
         FROM transactions
-        WHERE category_id = ? AND date >= ? AND date < ? AND amount < 0
+        WHERE category_id = ? AND date >= ? AND date < ? AND {kind_sql()} IN ('spend', 'saved')
         GROUP BY month_key
         """,
         (category_id, start_key, end_key),

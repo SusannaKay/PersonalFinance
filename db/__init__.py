@@ -682,6 +682,11 @@ from .merchants import (  # noqa: E402
     set_merchant_category_rule,
     set_merchant_category_override,
 )
+from .movements import (  # noqa: E402
+    kind_sql,
+    movement_classifier,
+    register_movement_kind,
+)
 from .transactions import (  # noqa: E402
     save_transactions_from_df,
     update_transactions_category,

@@ -17,23 +17,13 @@ from datetime import date, datetime
 from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from db import (
-    REFUND_KEYWORDS,
-    TRANSFER_KEYWORDS,
-    get_account_holder,
-    get_category_label,
-    own_transfer_keywords,
-)
+from db import get_category_label, movement_classifier
 
 BASELINE_MONTHS = 3
 BASELINE_LOOKBACK = 6
 HISTORY_MONTHS = 6
 SMALL_PURCHASE_LIMIT = 10.0
 SMALL_PURCHASE_MIN_COUNT = 3
-SAVINGS_CATEGORIES = {"investments"}
-# Parole troppo generiche per escludere un'uscita: un bonifico per l'affitto
-# contiene "trasferimento" ma resta una spesa.
-OUTGOING_TRANSFER_KEYWORDS = TRANSFER_KEYWORDS - {"transfer", "trasferimento"}
 # Bollette e affitto variano o sono grandi: tolleranza più ampia sull'importo.
 FLEXIBLE_AMOUNT_CATEGORIES = {"housing", "health", "subscriptions"}
 
@@ -83,27 +73,8 @@ def _parse_day(value: object) -> Optional[date]:
         return None
 
 
-def _classify(
-    amount: float, transaction_type: str, category_id: str, text: str, is_rule: bool, outgoing_keywords: Iterable[str]
-) -> Optional[str]:
-    if amount > 0:
-        if transaction_type in {"income", "refund", "transfer"}:
-            return transaction_type
-        return "refund" if any(word in text for word in REFUND_KEYWORDS) else "income"
-    if amount == 0:
-        return None
-    if transaction_type == "transfer":
-        return "transfer"
-    # Una ricorrenza confermata dall'utente è sempre una spesa.
-    if not is_rule and any(word in text for word in outgoing_keywords):
-        return "transfer"
-    if category_id in SAVINGS_CATEGORIES:
-        return "saved"
-    return "spend"
-
-
-def load_movements(conn, rules: Dict[str, Dict[str, Any]]) -> List[Movement]:
-    outgoing_keywords = OUTGOING_TRANSFER_KEYWORDS | own_transfer_keywords(get_account_holder(conn))
+def load_movements(conn) -> List[Movement]:
+    classify = movement_classifier(conn)
     rows = conn.execute(
         """
         SELECT id, date, merchant_clean, merchant_raw, amount, category_id, transaction_type
@@ -118,15 +89,9 @@ def load_movements(conn, rules: Dict[str, Dict[str, Any]]) -> List[Movement]:
             continue
         merchant = str(row["merchant_clean"] or row["merchant_raw"] or "Movimento")
         raw = str(row["merchant_raw"] or "")
-        rule = rules.get(merchant)
         category_id = str(row["category_id"] or "unknown")
-        kind = _classify(
-            float(row["amount"] or 0.0),
-            str(row["transaction_type"] or ""),
-            category_id,
-            f"{merchant} {raw}".lower(),
-            bool(rule and rule["status"] == "confirmed"),
-            outgoing_keywords,
+        kind = classify(
+            row["amount"], row["transaction_type"], category_id, row["merchant_clean"], row["merchant_raw"]
         )
         if kind is not None:
             movements.append(Movement(int(row["id"]), day, merchant, raw, float(row["amount"]), category_id, kind))
@@ -477,7 +442,7 @@ def analyze_month(conn, year: int, month: int, today: Optional[date] = None) -> 
     ym = (int(year), int(month))
     today = today or date.today()
     rules = load_rules(conn)
-    movements = load_movements(conn, rules)
+    movements = load_movements(conn)
     in_month = [m for m in movements if m.ym == ym]
     if not in_month:
         return {"year": ym[0], "month": ym[1], "has_data": False}

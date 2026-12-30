@@ -6,6 +6,12 @@ type MonthlyCategorySummary = { category_id: string; label: string; amount_sum: 
 type TopMerchant = { merchant_clean: string; total_spent: number; transactions_count: number };
 type DailyExpense = { date: string; amount: number };
 type DailyNet = { date: string; amount: number };
+type ExcludedMovements = {
+  transfers_count: number;
+  transfers_total: number;
+  transfers: { date: string; merchant: string; amount: number }[];
+  saved_total: number;
+};
 
 export type MonthlySummary = {
   year: number;
@@ -20,6 +26,7 @@ export type MonthlySummary = {
   estimated_zero_spend_saving?: number;
   daily_expenses?: DailyExpense[];
   daily_net?: DailyNet[];
+  excluded?: ExcludedMovements;
 };
 
 /**

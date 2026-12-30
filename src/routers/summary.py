@@ -6,7 +6,13 @@ from typing import List
 from fastapi import APIRouter, HTTPException
 
 from analytics import compute_monthly_summary
-from db import get_category_label, get_category_monthly_trend, get_connection
+from db import (
+    get_category_label,
+    get_category_monthly_trend,
+    get_connection,
+    kind_sql,
+    register_movement_kind,
+)
 from ..api_shared import _month_range, _normalize_category_id, _parse_date
 from ..schemas import (
     AvailableYearsResponse,
@@ -67,6 +73,7 @@ def get_monthly_summary(year: int, month: int) -> MonthlySummary:
             DailyNet(**item)
             for item in summary_data.get("daily_net", [])
         ],
+        excluded=summary_data["excluded"],
     )
 
 
@@ -100,12 +107,13 @@ def get_category_merchants(year: int, month: int, category_id: str) -> CategoryM
 
     conn = get_connection()
     try:
+        register_movement_kind(conn)
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT date, merchant_clean, merchant_raw, amount
             FROM transactions
-            WHERE category_id = ? AND date IS NOT NULL
+            WHERE category_id = ? AND date IS NOT NULL AND {kind_sql()} IN ('spend', 'income', 'refund')
             """,
             (normalized_category,),
         )
@@ -163,12 +171,13 @@ def get_category_transactions(year: int, month: int, category_id: str) -> Catego
     conn = get_connection()
     transactions: List[TransactionSummary] = []
     try:
+        register_movement_kind(conn)
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT id, date, merchant_clean, merchant_raw, amount
             FROM transactions
-            WHERE category_id = ? AND date IS NOT NULL
+            WHERE category_id = ? AND date IS NOT NULL AND {kind_sql()} IN ('spend', 'income', 'refund')
             """,
             (normalized_category,),
         )

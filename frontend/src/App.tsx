@@ -17,7 +17,7 @@ import type {
 } from "./api";
 import { CategoriesSettingsPage } from "./components/settings/CategoriesSettingsPage";
 import { FinancialPlanningPage } from "./components/settings/FinancialPlanningPage";
-import { formatCurrency, formatPercentage, MONTH_LABELS } from "./utils/formatting";
+import { formatCurrency, formatPercentage, listOf, MONTH_LABELS, shortDate } from "./utils/formatting";
 import { useCategories } from "./hooks/useCategories";
 import { useCategoryMerchants } from "./hooks/useCategoryMerchants";
 import { useMonthlyBudgets } from "./hooks/useMonthlyBudgets";
@@ -556,6 +556,8 @@ const App: React.FC = () => {
   };
 
   const dailyNet = summaryData?.daily_net ?? [];
+  const excluded = summaryData?.excluded;
+  const moreTransfers = excluded ? excluded.transfers_count - excluded.transfers.length : 0;
 
   return (
     <div className="app-shell">
@@ -779,7 +781,11 @@ const App: React.FC = () => {
               paydayDay={appSettings.payday_day}
               settingsError={settingsError}
               accountHolder={appSettings.account_holder}
-              onSaveSettings={handleSaveSettings}
+              onSaveSettings={async (changes) => {
+                await handleSaveSettings(changes);
+                // Il nome sul conto cambia quali movimenti sono giroconti.
+                if (changes.account_holder !== undefined) await handleSummaryLoad();
+              }}
             />
           </section>
         ) : activeNav === "Pianificazione" ? (
@@ -798,7 +804,11 @@ const App: React.FC = () => {
               onCreateObjective={handleCreateObjective}
               onDeleteObjective={handleDeleteObjective}
               onAddObjectiveContribution={handleAddObjectiveContribution}
-              onSaveRecurringRule={handleSaveRecurringRule}
+              onSaveRecurringRule={async (payload) => {
+                await handleSaveRecurringRule(payload);
+                // Una ricorrenza confermata conta sempre come spesa.
+                await handleSummaryLoad();
+              }}
               onCreateBudgetCutPlan={handleCreateBudgetCutPlan}
               onApplyBudgetCutPlan={handleApplyBudgetCutPlan}
             />
@@ -921,6 +931,21 @@ const App: React.FC = () => {
                     </article>
                   ))}
                 </section>
+
+                {excluded && (excluded.transfers_count > 0 || excluded.saved_total > 0) && (
+                  <p className="summary-empty">
+                    Non contati come spese:
+                    {excluded.transfers_count > 0 &&
+                      ` ${formatCurrency(excluded.transfers_total)} spostati fra i tuoi conti (${listOf([
+                        ...excluded.transfers.map((item) => `${item.merchant}, ${shortDate(item.date)}`),
+                        ...(moreTransfers > 0 ? [moreTransfers === 1 ? "un altro" : `altri ${moreTransfers}`] : []),
+                      ])})`}
+                    {excluded.transfers_count > 0 && excluded.saved_total > 0 && ";"}
+                    {excluded.saved_total > 0 &&
+                      ` ${formatCurrency(excluded.saved_total)} messi in Investimenti & Risparmio`}
+                    .
+                  </p>
+                )}
 
                 {planningPanelsError && (
                   <p className="form-error">Pannelli non caricati: {planningPanelsError}</p>

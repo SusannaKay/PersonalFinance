@@ -10,6 +10,7 @@ from . import (
     get_category_label,
     get_connection,
 )
+from .movements import kind_sql, register_movement_kind
 
 
 def upsert_category_budget(year: int, month: int, category_id: str, amount: float) -> Dict[str, Any]:
@@ -73,12 +74,14 @@ def get_monthly_budgets_with_actuals(year: int, month: int) -> list[Dict[str, An
         end_key = f"{year:04d}-{month + 1:02d}-01"
     conn = get_connection()
     try:
+        register_movement_kind(conn)
+        # "saved" counts here: a budget on savings tracks the money set aside.
         rows = conn.execute(
-            """
+            f"""
             WITH actuals AS (
                 SELECT category_id, ABS(COALESCE(SUM(amount), 0)) AS actual
                 FROM transactions
-                WHERE date >= ? AND date < ? AND transaction_type = 'expense'
+                WHERE date >= ? AND date < ? AND {kind_sql()} IN ('spend', 'saved')
                 GROUP BY category_id
             )
             SELECT
@@ -175,12 +178,13 @@ def suggest_budget_cuts(
     end_key = f"{source_year + 1:04d}-01-01" if source_month == 12 else f"{source_year:04d}-{source_month + 1:02d}-01"
     conn = get_connection()
     try:
+        register_movement_kind(conn)
         rows = conn.execute(
-            """
+            f"""
             SELECT t.category_id, COALESCE(c.label, t.category_id) AS label, ABS(SUM(t.amount)) AS actual
             FROM transactions AS t
             LEFT JOIN categories AS c ON c.id = t.category_id
-            WHERE t.date >= ? AND t.date < ? AND t.transaction_type = 'expense'
+            WHERE t.date >= ? AND t.date < ? AND {kind_sql("t")} = 'spend'
             GROUP BY t.category_id, label
             ORDER BY actual DESC
             """,

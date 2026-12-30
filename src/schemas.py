@@ -155,6 +155,19 @@ class DailyNet(BaseModel):
     amount: float
 
 
+class ExcludedTransfer(BaseModel):
+    date: str
+    merchant: str
+    amount: float
+
+
+class ExcludedMovements(BaseModel):
+    transfers_count: int = 0
+    transfers_total: float = 0.0
+    transfers: List[ExcludedTransfer] = []
+    saved_total: float = 0.0
+
+
 class MonthlySummary(BaseModel):
     year: int
     month: int
@@ -168,6 +181,7 @@ class MonthlySummary(BaseModel):
     estimated_zero_spend_saving: Optional[float] = None
     daily_expenses: List[DailyExpense] = []
     daily_net: List[DailyNet] = []
+    excluded: ExcludedMovements = ExcludedMovements()
 
 
 class AvailableYearsResponse(BaseModel):

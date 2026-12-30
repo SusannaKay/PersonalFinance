@@ -11,6 +11,7 @@ from . import (
     get_category_label,
     get_connection,
 )
+from .movements import kind_sql, register_movement_kind
 
 
 def _month_index(month_key: str) -> int:
@@ -107,20 +108,22 @@ def get_fixed_variable_breakdown(year: int, month: int) -> Dict[str, float]:
     end_key = f"{year + 1:04d}-01-01" if month == 12 else f"{year:04d}-{month + 1:02d}-01"
     conn = get_connection()
     try:
+        register_movement_kind(conn)
         fixed_paid_row = conn.execute(
-            """
+            f"""
             SELECT COALESCE(SUM(ABS(t.amount)), 0) AS total
             FROM transactions AS t
             JOIN recurring_rules AS r ON r.merchant_clean = t.merchant_clean AND r.status = 'confirmed'
-            WHERE t.date >= ? AND t.date < ? AND t.transaction_type = 'expense'
+            WHERE t.date >= ? AND t.date < ? AND {kind_sql("t")} IN ('spend', 'saved')
             """,
             (start_key, end_key),
         ).fetchone()
-        total_row = conn.execute(
-            """
+        variable_row = conn.execute(
+            f"""
             SELECT COALESCE(SUM(ABS(amount)), 0) AS total
             FROM transactions
-            WHERE date >= ? AND date < ? AND transaction_type = 'expense'
+            WHERE date >= ? AND date < ? AND {kind_sql()} = 'spend'
+              AND merchant_clean NOT IN (SELECT merchant_clean FROM recurring_rules WHERE status = 'confirmed')
             """,
             (start_key, end_key),
         ).fetchone()
@@ -132,13 +135,13 @@ def get_fixed_variable_breakdown(year: int, month: int) -> Dict[str, float]:
             """
         ).fetchone()
         fixed_paid = round(float(fixed_paid_row["total"] or 0.0), 2)
-        total_spent = round(float(total_row["total"] or 0.0), 2)
+        variable_spent = round(float(variable_row["total"] or 0.0), 2)
         fixed_expected = round(float(expected_row["total"] or fixed_paid), 2)
         return {
             "fixed_paid": fixed_paid,
             "fixed_expected": fixed_expected,
-            "variable_spent": round(total_spent - fixed_paid, 2),
-            "total_spent": total_spent,
+            "variable_spent": variable_spent,
+            "total_spent": round(fixed_paid + variable_spent, 2),
             "unpaid_expected": round(max(fixed_expected - fixed_paid, 0.0), 2),
         }
     finally:

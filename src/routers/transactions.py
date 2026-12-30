@@ -10,6 +10,8 @@ from db import (
     delete_transaction,
     get_category_label,
     get_connection,
+    kind_sql,
+    register_movement_kind,
     set_merchant_category_override,
     update_transactions_category,
 )
@@ -30,6 +32,9 @@ from ..schemas import (
 
 router = APIRouter()
 
+# The API keeps the name "expense" for what movement_kind calls "spend".
+TYPE_SQL = f"COALESCE(REPLACE({kind_sql('t')}, 'spend', 'expense'), 'transfer')"
+
 
 @router.get("/transactions", response_model=MonthlyTransactionsResponse)
 def list_monthly_transactions(year: int, month: int) -> MonthlyTransactionsResponse:
@@ -41,9 +46,10 @@ def list_monthly_transactions(year: int, month: int) -> MonthlyTransactionsRespo
     conn = get_connection()
     transactions: List[DailyTransactionSummary] = []
     try:
+        register_movement_kind(conn)
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT
                 t.id,
                 t.date,
@@ -52,7 +58,7 @@ def list_monthly_transactions(year: int, month: int) -> MonthlyTransactionsRespo
                 t.amount,
                 t.category_id,
                 COALESCE(c.label, t.category_id) AS category_label,
-                COALESCE(t.transaction_type, CASE WHEN t.amount < 0 THEN 'expense' ELSE 'income' END) AS transaction_type
+                {TYPE_SQL} AS transaction_type
             FROM transactions AS t
             LEFT JOIN categories AS c ON c.id = t.category_id
             WHERE t.date IS NOT NULL
@@ -116,9 +122,10 @@ def get_transactions_by_date(date_value: date = Query(..., alias="date")) -> Dai
     conn = get_connection()
     transactions: List[DailyTransactionSummary] = []
     try:
+        register_movement_kind(conn)
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT
                 t.id,
                 t.date,
@@ -127,7 +134,7 @@ def get_transactions_by_date(date_value: date = Query(..., alias="date")) -> Dai
                 t.amount,
                 t.category_id,
                 COALESCE(c.label, t.category_id) AS category_label,
-                COALESCE(t.transaction_type, CASE WHEN t.amount < 0 THEN 'expense' ELSE 'income' END) AS transaction_type
+                {TYPE_SQL} AS transaction_type
             FROM transactions AS t
             LEFT JOIN categories AS c ON c.id = t.category_id
             WHERE substr(t.date, 1, 10) = ?

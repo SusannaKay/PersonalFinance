@@ -5,6 +5,10 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any, Dict, Tuple
 
+from db import kind_sql, register_movement_kind
+
+EXCLUDED_EXAMPLES = 10
+
 def _month_range(year: int, month: int) -> Tuple[date, date]:
     start = date(year, month, 1)
     if month == 12:
@@ -17,6 +21,9 @@ def _month_range(year: int, month: int) -> Tuple[date, date]:
 def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     """
     Aggregate income, expenses, categories and top merchants for a month.
+
+    Transfers between own accounts and money set aside are neither income nor
+    expenses: they are reported apart, in `excluded`.
     """
 
     start_date, end_date = _month_range(year, month)
@@ -24,11 +31,10 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     to_key = end_date.isoformat()
     cur = conn.cursor()
 
-    has_type_column = any(
-        row[1] == "transaction_type" for row in cur.execute("PRAGMA table_info(transactions)")
-    )
-    spending_condition = "transaction_type = 'expense'" if has_type_column else "amount < 0"
-    income_condition = "transaction_type = 'income'" if has_type_column else "amount > 0"
+    register_movement_kind(conn)
+    kind = kind_sql()
+    spending_condition = f"{kind} = 'spend'"
+    income_condition = f"{kind} = 'income'"
 
     cur.execute(
         f"""
@@ -115,14 +121,14 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         )
 
     cur.execute(
-        """
+        f"""
         SELECT
             t.category_id,
             COALESCE(c.label, t.category_id) AS label,
             SUM(t.amount) AS amount_sum
         FROM transactions AS t
         LEFT JOIN categories AS c ON c.id = t.category_id
-        WHERE t.date >= ? AND t.date < ?
+        WHERE t.date >= ? AND t.date < ? AND {kind_sql("t")} IN ('spend', 'income', 'refund')
         GROUP BY t.category_id, label
         ORDER BY ABS(amount_sum) DESC
         """,
@@ -138,13 +144,13 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
     ]
 
     cur.execute(
-        """
+        f"""
         SELECT
             merchant_clean,
             SUM(amount) AS total_spent,
             COUNT(*) AS transactions_count
         FROM transactions
-        WHERE amount < 0 AND date >= ? AND date < ?
+        WHERE {spending_condition} AND date >= ? AND date < ?
         GROUP BY merchant_clean
         ORDER BY ABS(total_spent) DESC
         LIMIT 5
@@ -160,6 +166,27 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         for row in cur.fetchall()
     ]
 
+    cur.execute(
+        f"""
+        SELECT date, merchant_clean, ABS(amount), {kind} AS kind
+        FROM transactions
+        WHERE amount < 0 AND date >= ? AND date < ? AND {kind} IN ('transfer', 'saved')
+        ORDER BY date, id
+        """,
+        (from_key, to_key),
+    )
+    left_out = cur.fetchall()
+    transfers = [row for row in left_out if row[3] == "transfer"]
+    excluded = {
+        "transfers_count": len(transfers),
+        "transfers_total": round(sum(row[2] for row in transfers), 2),
+        "transfers": [
+            {"date": str(row[0])[:10], "merchant": row[1] or "Movimento", "amount": round(row[2], 2)}
+            for row in transfers[:EXCLUDED_EXAMPLES]
+        ],
+        "saved_total": round(sum(row[2] for row in left_out if row[3] == "saved"), 2),
+    }
+
     return {
         "year": year,
         "month": month,
@@ -173,4 +200,5 @@ def compute_monthly_summary(conn, year: int, month: int) -> Dict[str, Any]:
         "estimated_zero_spend_saving": estimated_zero_spend_saving,
         "daily_expenses": daily_expenses,
         "daily_net": daily_net,
+        "excluded": excluded,
     }

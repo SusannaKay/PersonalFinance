@@ -49,7 +49,8 @@ const typeLabels: Record<string, string> = {
   income: "Entrata",
   expense: "Spesa",
   refund: "Rimborso",
-  transfer: "Transfer",
+  transfer: "Giroconto",
+  saved: "Risparmio",
 };
 
 const TransactionsPage: React.FC<TransactionsPageProps> = ({
@@ -271,7 +272,8 @@ const TransactionsPage: React.FC<TransactionsPageProps> = ({
                 <option value="expense">Spese</option>
                 <option value="income">Entrate</option>
                 <option value="refund">Rimborsi</option>
-                <option value="transfer">Transfer</option>
+                <option value="transfer">Giroconti</option>
+                <option value="saved">Risparmio</option>
               </select>
             </label>
             <label className="toggle inline-toggle">

@@ -1,7 +1,7 @@
 import "./analysis.css";
 import type { AnalysisCategory, AnalysisRecurring, MonthlyAnalysis, SavingsObjective } from "../../api";
 import { useMonthlyAnalysis } from "../../hooks/useMonthlyAnalysis";
-import { formatCurrency, MONTH_LABELS } from "../../utils/formatting";
+import { formatCurrency, listOf, MONTH_LABELS, shortDate } from "../../utils/formatting";
 import { SkeletonBlock } from "../common/Skeleton";
 import { SavingsHistoryChart } from "./SavingsHistoryChart";
 import { SavingsSimulator } from "./SavingsSimulator";
@@ -37,10 +37,6 @@ const inMonth = (month: number) => {
   return `${name.startsWith("a") ? "ad" : "a"} ${name}`;
 };
 const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${formatCurrency(Math.abs(value))}`;
-const shortDate = (iso: string) =>
-  new Date(`${iso}T00:00:00`).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
-const listOf = (items: string[]) =>
-  items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
 const monthNames = (keys: string[]) =>
   listOf(keys.map((key) => (MONTH_LABELS[Number(key.slice(5, 7)) - 1] ?? key).toLowerCase()));
 

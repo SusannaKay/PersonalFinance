@@ -69,7 +69,9 @@ By default the rows of your bank statement that just say *PayPal* are skipped, b
 
 ### Transfers between your own accounts
 
-Moving money from one of your accounts to another is not income. Common wordings (*giroconto*, *conto deposito*…) are recognised out of the box. For bank transfers that carry your name, write it in **Settings → Nome sul conto**.
+Moving money from one of your accounts to another is neither income nor spending. Banks have no single wording for it, so the app looks for the common ones (*giroconto*, *conto deposito*, *Revolut*…). For bank transfers that carry your name, write it in **Settings → Nome sul conto**.
+
+The Dashboard lists what it left out. If it missed a transfer, move it to the category *Investimenti & Risparmio*, which is not counted as spending either. If it left out a real expense that repeats, confirm it in **Pianificazione → Ricorrenze**.
 
 ### Your own merchants
 
@@ -84,7 +86,7 @@ The app reads them from `~/Library/Application Support/PersonalFinance/config`. 
 
 ## How the numbers are calculated
 
-The Analysis page is plain arithmetic on your transactions, in [`src/spending_analysis.py`](src/spending_analysis.py). You can redo every figure by hand.
+The Analysis page is plain arithmetic on your transactions, in [`src/spending_analysis.py`](src/spending_analysis.py). You can redo every figure by hand. What counts as spending or income is decided in one place, [`db/movements.py`](db/movements.py), for the whole app.
 
 - **Spending** is every outgoing amount, except transfers between your own accounts and the category *Investimenti & Risparmio*. **Income** leaves out transfers and refunds. The page lists what it left out.
 - **Your average** covers up to 3 previous months with data, looking back 6 at most. If the month is still open, only the same days of those months count.
@@ -174,7 +176,6 @@ PersonalFinance/
 - **Built for Italian banks and euros.** Other statements import fine, but the automatic categories know mostly Italian merchants, and amounts are always shown in euros.
 - **Mac with Apple Silicon only** for the packaged app. The development version runs wherever Python and Node.js do.
 - **Not signed with an Apple developer account.** Built on your own Mac it opens normally. Copied to another Mac, macOS may refuse to open it: build it there instead.
-- The Dashboard counts every outgoing amount as an expense, including transfers to your own accounts. The Analysis page leaves them out, so the two totals can differ.
 - I built it with a lot of help from AI, which wrote much of the code. The app itself uses no AI.
 - It describes your spending. It is not financial advice.
 
